@@ -52,6 +52,10 @@ impl Page for Attacker {
         &self.title
     }
 
+    fn context(&self) -> Option<&str> {
+        Some("Log")
+    }
+
     fn icon(&self) -> &str {
         self.hive
             .engine()
@@ -81,11 +85,15 @@ impl Page for Attacker {
         match id {
             TRUST => {
                 self.hive.wish(Wish::Trust(self.key.clone(), !p.trusted));
-                cx.toast(if p.trusted { "Alerts on" } else { "Alerts off" });
+                cx.toast(if p.trusted {
+                    "Not trusted: alerts are on"
+                } else {
+                    "Trusted: no more alerts"
+                });
             }
             NAME => cx.ask(
                 ASK_NAME,
-                Dialog::text("Name", "Living-room camera")
+                Dialog::text("Name this device", "Living-room camera")
                     .value(p.name.as_deref().unwrap_or_default())
                     .yes("save"),
             ),
@@ -96,9 +104,10 @@ impl Page for Attacker {
                     p.suspicious().then_some(("Suspect", Tone::Critical))
                 };
                 let mut all = words::facts(&p, when::day);
-                all.retain(|(k, _)| *k != "Address");
+                all.retain(|(k, _)| *k != "IP address");
                 cx.push(Fields {
                     title: "Info",
+                    from: self.title.clone(),
                     icon: super::log::face(&p),
                     head: p.title(),
                     meta: p.ip.clone(),
@@ -110,7 +119,7 @@ impl Page for Attacker {
             }
             DELETE => cx.ask(
                 ASK_DELETE,
-                Dialog::confirm("Delete this device?", "")
+                Dialog::confirm("Delete from the log?", &self.title)
                     .danger()
                     .yes("delete"),
             ),
@@ -143,6 +152,7 @@ impl Page for Attacker {
             let alarm = e.what.weight() == Weight::Alarm;
             cx.push(Fields {
                 title: words::kind(e),
+                from: self.title.clone(),
                 icon,
                 head,
                 meta: when::full(e.at),
@@ -179,7 +189,7 @@ impl Page for Attacker {
             .iter()
             .zip(&text)
             .map(|(e, ((icon, line), time))| {
-                let row = Row::info(line, time).icon(icon);
+                let row = Row::link(line).value(time).icon(icon);
                 match e.what.weight() {
                     Weight::Alarm => row.danger(),
                     Weight::Look => row.dim(),
@@ -193,6 +203,8 @@ impl Page for Attacker {
 /// An event or a device: what it is on top, then the facts in two columns.
 struct Fields {
     title: &'static str,
+    /// The device's page, one step back.
+    from: String,
     icon: &'static str,
     head: String,
     meta: String,
@@ -206,6 +218,10 @@ struct Fields {
 impl Page for Fields {
     fn title(&self) -> &str {
         self.title
+    }
+
+    fn context(&self) -> Option<&str> {
+        Some(&self.from)
     }
 
     fn icon(&self) -> &str {

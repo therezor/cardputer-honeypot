@@ -73,11 +73,16 @@ impl Page for Log {
                     .opens(),
             );
         }
-        c.add(
-            Command::action(CLEAR, "Clear")
-                .chip(7, "trash-2", "Clear")
-                .opens(),
-        );
+        c.add(Command::action(CLEAR, "Clear").opens());
+    }
+
+    fn bars(&self) -> Bars {
+        let clear = Chip::new("trash-2", "Clear").danger().runs(CLEAR);
+        if self.empty() {
+            Bars::top()
+        } else {
+            Bars::top().chip(7, clear)
+        }
     }
 
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
@@ -86,7 +91,7 @@ impl Page for Log {
             SEND => self.export.send(cx),
             CLEAR => cx.ask(
                 ASK_CLEAR,
-                Dialog::confirm("Clear the whole log?", "")
+                Dialog::confirm("Clear the whole log?", "Every device and event goes.")
                     .danger()
                     .yes("clear"),
             ),
@@ -100,7 +105,7 @@ impl Page for Log {
         }
         if let (ASK_CLEAR, Answer::Yes(_)) = (id, a) {
             self.hive.wish(Wish::Clear);
-            cx.toast("Cleared");
+            cx.toast("Log cleared");
         }
     }
 
@@ -133,7 +138,7 @@ impl Page for Log {
         let e = self.hive.engine();
         let people = e.book.by_interest();
         if people.is_empty() {
-            return ui.message("list", "Nobody yet");
+            return ui.message("list", "Nothing logged yet");
         }
         let text: Vec<_> = people
             .iter()

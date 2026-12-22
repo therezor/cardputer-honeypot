@@ -37,8 +37,8 @@ impl Drop for Rig {
 /// Settings' rows. The missing helper's warning is the first.
 pub const NAME: usize = 1;
 pub const SERVICES: usize = 2;
-pub const TELEGRAM: usize = 3;
-pub const SSH: usize = 4;
+pub const TELEGRAM: usize = 5;
+pub const SSH: usize = 3;
 
 /// The app opened and started.
 pub fn rig(name: &str) -> Rig {

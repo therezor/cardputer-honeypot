@@ -107,6 +107,15 @@ fn telegram_pairs_sends_and_recovers() {
         sent.contains("is guessing passwords") && !sent.contains("s3cret"),
         "{sent}"
     );
+
+    // Disconnect asks for a second press, and moving away takes it back.
+    r.setting(TELEGRAM);
+    r.press("end\nenter\nhome\nend\nenter").pump(20);
+    assert!(r.hive.engine().account.is_some());
+    lint(&mut r.d, "disconnect");
+    r.press("enter").pump(20);
+    assert!(r.hive.engine().account.is_none());
+    assert_eq!(r.d.title(), "Settings");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

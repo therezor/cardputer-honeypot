@@ -3,6 +3,7 @@
 use super::log::Log;
 use super::radar::{Dot, Radar};
 use super::settings::Settings;
+use super::warnings::{Grade, Warning};
 use super::{Shared, Wish};
 use crate::book::{Person, SLOTS};
 use crate::engine::State;
@@ -191,13 +192,14 @@ impl Page for Home {
     }
 
     fn about(&self) -> &str {
-        "It poses as weak devices on your network. Whoever tries to log in is a suspect. It keeps watching behind other apps."
+        "This device poses as an easy target on your network. Whoever tries to get in is a suspect. It keeps watching behind other apps."
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
         match self.hive.engine().state {
             State::Off => None,
             State::Starting => Some(("Starting", Tone::Info)),
+            State::On if self.blind() => None,
             State::On => Some(("Watching", Tone::Ok)),
         }
     }
@@ -267,13 +269,21 @@ impl Page for Home {
         // mistake. Off, the page's own button starts it.
         c.add(Command::action(LOG, "Log").chip(5, "list", "Log").opens());
         if self.hive.engine().state != State::Off {
-            c.add(Command::action(POWER, "Stop").chip(6, "square", "Stop"));
+            c.add(Command::action(POWER, "Stop"));
         }
         c.add(
             Command::action(SETTINGS, "Settings")
                 .chip(7, "settings", "Settings")
                 .opens(),
         );
+    }
+
+    fn bars(&self) -> Bars {
+        let stop = Chip::new("square", "Stop").danger().runs(POWER);
+        match self.hive.engine().state {
+            State::Off => Bars::top(),
+            _ => Bars::top().chip(6, stop),
+        }
     }
 
     fn uncovered(&mut self, _: &mut Cx) {
@@ -322,7 +332,8 @@ impl Page for Home {
         let ink = match (e.state, suspects) {
             (State::Off, _) => t.c.muted,
             (State::Starting, _) => t.c.info,
-            (State::On, 0) if self.hive.warnings().is_empty() => t.c.accent,
+            (State::On, _) if self.blind() => t.c.warning,
+            (State::On, 0) if self.warning().is_none() => t.c.accent,
             (State::On, 0) => t.c.warning,
             (State::On, _) => t.c.critical,
         };
@@ -352,7 +363,7 @@ impl Page for Home {
         if shown > 0 {
             let r = Rect::new(all.x, radar.bottom() + 2 * t.m.gap, all.w, below);
             ui.region(r, |ui| {
-                ui.section("Latest");
+                ui.section("Devices");
                 for p in people.iter().take(shown as usize) {
                     let r = ui.take(line);
                     let base = r.y + (line + t.f.small.cap()) / 2;
@@ -393,14 +404,29 @@ fn dot(p: &Person, now: u64) -> Dot {
 }
 
 impl Home {
+    /// What the user must know here. The rest waits in Settings.
+    fn warning(&self) -> Option<Warning> {
+        let all = self.hive.warnings();
+        all.into_iter()
+            .filter(|w| w.grade != Grade::Minor)
+            .max_by_key(|w| w.grade == Grade::Blind)
+    }
+
+    fn blind(&self) -> bool {
+        self.warning().is_some_and(|w| w.grade == Grade::Blind)
+    }
+
     /// What is so, in a few words, centred beside the radar.
     fn beside(&self, ui: &mut Ui, r: Rect) {
         let e = self.hive.engine();
         let t = *ui.theme();
         let (big, small, line) = (t.f.big, t.f.small, t.m.line_h);
         let suspects = e.suspicious() as u32;
+        let warning = self.warning();
+        let blind = e.state == State::On && self.blind();
         let title = match (e.state, suspects) {
             (State::Off, _) => "Not watching".to_string(),
+            _ if blind => "No network".into(),
             (State::Starting, _) => "Starting".into(),
             (State::On, 0) => "All quiet".into(),
             (State::On, n) => words::count(n, "suspect", "suspects"),
@@ -411,50 +437,32 @@ impl Home {
             t.f.title
         };
 
-        let count = |f: fn(&Person) -> u32| -> u32 {
-            e.book.people().iter().map(f).fold(0, u32::saturating_add)
-        };
         let mut lines = Vec::new();
-        let warning = self.hive.warnings().into_iter().next();
-        match e.state {
-            State::Off => {
-                lines.push((e.setup.name.clone(), t.c.muted));
-                if suspects > 0 {
-                    let n = words::count(suspects, "suspect", "suspects");
-                    lines.push((n + " in the log", t.c.critical));
-                }
+        if e.state == State::Off || blind {
+            if blind {
+                lines.push(("Can't watch now".into(), t.c.muted));
             }
-            _ if suspects > 0 => {
-                let latest = e.book.by_interest().first().map(|p| p.title());
-                lines.push((latest.unwrap_or_default(), t.c.fg));
-                let logins = count(|p| p.did.logins);
-                let scans = count(|p| u32::from(p.did.scanned > 1 || p.did.swept > 0));
-                let mut did = Vec::new();
-                if logins > 0 {
-                    did.push(words::count(logins, "login", "logins"));
-                }
-                if scans > 0 {
-                    did.push(words::count(scans, "scan", "scans"));
-                }
-                if !did.is_empty() {
-                    lines.push((did.join(", "), t.c.muted));
-                }
+            if suspects > 0 {
+                let n = words::count(suspects, "suspect", "suspects");
+                lines.push((n + " in the log", t.c.critical));
             }
-            _ => {
-                lines.push((e.setup.name.clone(), t.c.fg));
-                if let Some(ip) = e.net.ip {
-                    lines.push((ip.to_string(), t.c.muted));
-                }
+        } else if let Some(p) = e.book.by_interest().first().filter(|p| p.suspicious()) {
+            lines.push((p.title(), t.c.fg));
+            lines.push((words::short(p), t.c.muted));
+        } else {
+            lines.push((format!("Poses as {}", e.setup.name), t.c.fg));
+            if let Some(ip) = e.net.ip {
+                lines.push((format!("at {ip}"), t.c.muted));
             }
         }
-        if let Some(w) = warning.filter(|_| e.state == State::On) {
+        if let Some(w) = warning.filter(|_| e.state != State::Starting && !blind) {
             lines.truncate(1);
             lines.push((w.title, t.c.warning));
         }
 
         let day = e.book.activity(e.now().wall);
         let busy = e.state != State::Off && day.iter().any(|&(a, b)| a + b > 0);
-        let (gap, graph) = (t.m.pad, 2 * t.m.pill_h);
+        let (gap, graph) = (t.m.pad, 2 * t.m.pill_h + line);
         let head = font.cap() + gap;
         let foot = match e.state {
             State::Off => gap + t.m.pill_h,
@@ -488,8 +496,14 @@ impl Home {
 }
 
 /// A day in half hours, now at the right. Alarms stand on top of looks.
-fn activity(ui: &mut Ui, t: &Theme, r: Rect, day: &[(u32, u32); SLOTS]) {
+fn activity(ui: &mut Ui, t: &Theme, all: Rect, day: &[(u32, u32); SLOTS]) {
     let c = ui.canvas();
+    let (small, line) = (t.f.small, t.m.line_h);
+    let r = Rect::new(all.x, all.y, all.w, all.h - line);
+    let base = r.bottom() + (line + small.cap()) / 2;
+    small.draw(c, r.x, base, "24 h ago", t.c.muted);
+    let now = r.right() - small.measure("now");
+    small.draw(c, now, base, "now", t.c.muted);
     let at = |i: i32| r.x + i * (r.w + 1) / SLOTS as i32;
     // One login beside a thousand must still show, so the scale is a log.
     let high = |n: u32| f64::from(n).ln_1p();

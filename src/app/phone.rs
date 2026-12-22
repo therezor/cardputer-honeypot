@@ -230,8 +230,8 @@ impl Phone {
                 ui,
                 &link,
                 &[
-                    ("1. Make a bot", "@BotFather"),
-                    ("2. Scan", "paste its token"),
+                    ("1. Get a token", "from @BotFather"),
+                    ("2. Scan this", "and paste it"),
                 ],
             ),
             None => ui.message("wifi-off", "Join Wi-Fi first"),

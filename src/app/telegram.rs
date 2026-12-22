@@ -10,7 +10,6 @@ use std::rc::Rc;
 const TYPE: u32 = 1;
 
 const ASK_TOKEN: u32 = 1;
-const ASK_OFF: u32 = 2;
 
 /// Asking Telegram who the token's bot is.
 struct Check {
@@ -27,6 +26,8 @@ pub struct Alerts {
     check: Option<Check>,
     /// The pairing page above ended well.
     paired: Rc<Cell<bool>>,
+    /// Disconnect waits for its second press.
+    armed: bool,
 }
 
 impl Alerts {
@@ -37,6 +38,7 @@ impl Alerts {
             phone: None,
             check: None,
             paired: Rc::default(),
+            armed: false,
         }
     }
 
@@ -60,7 +62,7 @@ impl Alerts {
         let config = telegram::get_me(&token);
         let curl = self.hive.engine().env.curl.clone();
         let job = cx.spawn_with_input(&[&curl, "--config", "-"], config.as_bytes());
-        cx.busy("Asking Telegram");
+        cx.busy("Checking the token");
         self.check = Some(Check {
             job,
             token,
@@ -87,6 +89,10 @@ impl Page for Alerts {
         "Telegram"
     }
 
+    fn context(&self) -> Option<&str> {
+        Some("Settings")
+    }
+
     fn icon(&self) -> &str {
         "bell"
     }
@@ -99,7 +105,7 @@ impl Page for Alerts {
         if !self.connected() {
             c.add(
                 Command::action(TYPE, "Type the token")
-                    .chip(6, "keyboard", "Type")
+                    .chip(6, "keyboard", "Type it")
                     .opens(),
             );
         }
@@ -141,16 +147,12 @@ impl Page for Alerts {
     }
 
     fn answer(&mut self, id: u32, a: Answer, cx: &mut Cx) {
-        match (id, a) {
-            (ASK_TOKEN, Answer::Yes(text)) => match telegram::find_token(&text) {
-                Some(t) => self.check(t, cx),
-                None => Alerts::ask(cx, &text, Some("That isn't a bot token")),
-            },
-            (ASK_OFF, Answer::Yes(_)) => {
-                self.hive.wish(Wish::Account(None));
-                cx.back();
-            }
-            _ => {}
+        let (ASK_TOKEN, Answer::Yes(text)) = (id, a) else {
+            return;
+        };
+        match telegram::find_token(&text) {
+            Some(t) => self.check(t, cx),
+            None => Alerts::ask(cx, &text, Some("That isn't a bot token")),
         }
     }
 
@@ -174,7 +176,7 @@ impl Page for Alerts {
                             let done = self.paired.clone();
                             cx.push(Pair::new(self.hive.clone(), c.token, bot, done));
                         }
-                        None => bad(cx, "Telegram's answer made no sense"),
+                        None => bad(cx, "Telegram gave a bad answer"),
                     },
                     Reply::BadToken => bad(cx, "Telegram doesn't know this token"),
                     Reply::Offline => bad(cx, "Telegram is out of reach"),
@@ -189,15 +191,18 @@ impl Page for Alerts {
         if !self.connected() {
             return;
         }
+        let armed = std::mem::take(&mut self.armed);
         match self.list.key(key) {
             Some(Action::Open(0)) => {
                 self.hive.wish(Wish::TestAlert);
-                cx.toast("Test sent");
+                cx.toast("Sending a test");
             }
-            Some(Action::Open(1)) => cx.ask(
-                ASK_OFF,
-                Dialog::confirm("Disconnect Telegram?", "").yes("disconnect"),
-            ),
+            Some(Action::Open(1)) if armed => {
+                self.hive.wish(Wish::Account(None));
+                cx.toast("Telegram disconnected");
+                cx.back();
+            }
+            Some(Action::Open(1)) => self.armed = true,
             _ => {}
         }
     }
@@ -210,13 +215,14 @@ impl Page for Alerts {
             }
             return;
         };
+        let to = format!("to {}", a.to);
         let waiting = e.outbox.len().to_string();
         let mut rows = vec![
-            Row::info("Send a test", &a.to).icon("bell"),
-            Row::link("Disconnect").icon("x").danger(),
+            Row::text("Send a test").note(&to).icon("bell"),
+            Row::text("Disconnect").icon("x").danger().armed(self.armed),
         ];
         if !e.outbox.is_empty() {
-            rows.push(Row::info("Waiting", &waiting).icon("clock"));
+            rows.push(Row::info("Alerts not sent yet", &waiting).icon("clock"));
         }
         ui.list(&self.list, &rows);
     }
@@ -272,6 +278,10 @@ impl Drop for Pair {
 impl Page for Pair {
     fn title(&self) -> &str {
         "Pair"
+    }
+
+    fn context(&self) -> Option<&str> {
+        Some("Telegram")
     }
 
     fn icon(&self) -> &str {
@@ -352,8 +362,8 @@ impl Page for Pair {
             ui,
             &self.link(),
             &[
-                ("1. Scan", "opens your bot"),
-                ("2. Press Start", self.trouble.unwrap_or("waiting")),
+                ("1. Scan this", "to open your bot"),
+                ("2. Press Start", self.trouble.unwrap_or("in Telegram")),
             ],
         );
     }

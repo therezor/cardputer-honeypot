@@ -325,7 +325,7 @@ impl Engine {
             Err(e) => eprintln!("netlink: {e}"),
         }
         self.read_net();
-        if self.net.ip.is_none() && !self.env.any_port {
+        if self.net.ip.is_none() && (self.pose.is_some() || !self.env.any_port) {
             self.problem(Problem::NoNetwork);
         }
         if taken.contains(&Kind::Ssh) {
@@ -473,7 +473,9 @@ impl Engine {
         if self.env.any_port {
             self.net.link = self.net.link.take().or(Some("wlan0".into()));
         }
-        self.net.ip = self.pose.map(|(ip, _)| ip).or(self.net.ip);
+        if let Some((ip, _)) = self.pose {
+            self.net.ip = (!ip.is_unspecified()).then_some(ip);
+        }
         if (was.router, &was.link) != (self.net.router, &self.net.link) {
             self.detector.new_network();
             self.macs.clear();

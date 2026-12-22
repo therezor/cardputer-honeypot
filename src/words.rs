@@ -25,15 +25,6 @@ fn thousands(n: u32) -> String {
     out
 }
 
-/// A number that fits a tile.
-pub fn short_count(n: u32) -> String {
-    match n {
-        0..1000 => n.to_string(),
-        1000..1_000_000 => format!("{}k", n / 1000),
-        _ => format!("{}M", n / 1_000_000),
-    }
-}
-
 /// "SSH", "SSH and MySQL", "SSH, MySQL and 3 more".
 pub fn services(ports: &[u16]) -> String {
     let names: Vec<String> = ports
@@ -60,10 +51,10 @@ pub fn deeds(p: &Person) -> Vec<String> {
     let d: &Did = &p.did;
     let mut v = Vec::new();
     if d.impostor {
-        v.push("Poses as your router".into());
+        v.push("Claims to be your router".into());
     }
     if d.inside {
-        v.push("Got into a decoy".into());
+        v.push("Got into a fake service".into());
     }
     if d.commands > 0 {
         v.push(format!("Ran {}", count(d.commands, "command", "commands")));
@@ -72,12 +63,12 @@ pub fn deeds(p: &Person) -> Vec<String> {
         v.push(format!("Tried {}", count(d.logins, "login", "logins")));
     }
     if d.keys > 0 {
-        v.push(format!("Offered {}", count(d.keys, "SSH key", "SSH keys")));
+        v.push(format!("Tried {}", count(d.keys, "SSH key", "SSH keys")));
     }
     if d.queries > 0 {
         v.push(format!(
-            "Sent {}",
-            count(d.queries, "database request", "database requests")
+            "Ran {}",
+            count(d.queries, "database query", "database queries")
         ));
     }
     if d.attacks > 0 {
@@ -91,15 +82,15 @@ pub fn deeds(p: &Person) -> Vec<String> {
     }
     if d.swept > 0 {
         v.push(format!(
-            "Searched {}",
+            "Scanned {}",
             count(d.swept, "address", "addresses")
         ));
     }
     if v.is_empty() {
         v.push(if d.visits > 0 {
-            format!("Looked at {}", services(&p.ports))
+            format!("Connected to {}", services(&p.ports))
         } else {
-            "Knocked on a port".into()
+            "Checked a port".into()
         });
     }
     v
@@ -110,13 +101,11 @@ pub fn short(p: &Person) -> String {
     match p.did {
         Did {
             impostor: false,
+            inside: true,
             commands: 1..,
             ..
         } => {
-            format!(
-                "Ran {} inside",
-                count(p.did.commands, "command", "commands")
-            )
+            format!("Got in, {}", count(p.did.commands, "command", "commands"))
         }
         _ => deeds(p).swap_remove(0),
     }
@@ -125,7 +114,7 @@ pub fn short(p: &Person) -> String {
 /// What to do about it.
 pub fn advice(p: &Person) -> &'static str {
     if p.trusted {
-        "Trusted: no alerts"
+        "You trust it, so it raises no alerts"
     } else if p.outside {
         "Turn off port forwarding and UPnP on your router"
     } else if p.did.impostor {
@@ -140,7 +129,7 @@ pub fn advice(p: &Person) -> &'static str {
 /// The icon and the line for one event in a timeline.
 pub fn event(e: &Event) -> (&'static str, String) {
     match &e.what {
-        What::Visit => ("eye", format!("Opened {}", services(&[e.port]))),
+        What::Visit => ("eye", format!("Connected to {}", services(&[e.port]))),
         What::Client { name } => ("info", format!("Uses {name}")),
         What::Login {
             user,
@@ -148,25 +137,28 @@ pub fn event(e: &Event) -> (&'static str, String) {
             scrambled,
             inside,
         } => {
-            let user = if user.is_empty() { "no name" } else { user };
+            let user = if user.is_empty() { "(no name)" } else { user };
             let with = match (password, scrambled) {
                 (Some(p), _) if p.is_empty() => " with no password".into(),
                 (Some(p), _) => format!(" / {p}"),
                 (None, Some(_)) => " (password scrambled)".into(),
                 (None, None) => String::new(),
             };
-            let icon = if *inside { "lock-open" } else { "key-round" };
-            (icon, format!("{user}{with}"))
+            if *inside {
+                ("lock-open", format!("Got in as {user}{with}"))
+            } else {
+                ("key-round", format!("Tried {user}{with}"))
+            }
         }
-        What::Key { user } => ("key-round", format!("SSH key for {user}")),
-        What::Command { line } => ("square-terminal", line.clone()),
-        What::Query { text } => ("server", text.clone()),
-        What::Database { name } => ("server", format!("Database {name}")),
-        What::Request { line, .. } => ("globe", line.clone()),
-        What::Attack { line, .. } => ("triangle-alert", line.clone()),
+        What::Key { user } => ("key-round", format!("Tried an SSH key for {user}")),
+        What::Command { line } => ("square-terminal", format!("Ran {line}")),
+        What::Query { text } => ("server", format!("Ran {text}")),
+        What::Database { name } => ("server", format!("Opened database {name}")),
+        What::Request { line, .. } => ("globe", format!("Requested {}", target(line))),
+        What::Attack { line, .. } => ("triangle-alert", format!("Attacked {}", target(line))),
         What::Probe { ports } => (
             "eye",
-            format!("Knocked on {}", list(ports, ports.len() as u32)),
+            format!("Checked {}", list(ports, ports.len() as u32)),
         ),
         What::Scan {
             ports, count, tool, ..
@@ -176,17 +168,25 @@ pub fn event(e: &Event) -> (&'static str, String) {
         }
         What::Sweep { addresses, .. } => (
             "network",
-            format!("Searched {}", count(*addresses, "address", "addresses")),
+            format!("Scanned {}", count(*addresses, "address", "addresses")),
         ),
-        What::Impostor { router, now, .. } => (
+        What::Impostor { router, .. } => (
             "triangle-alert",
-            format!("{now} says it is the router {router}"),
+            format!("Claims to be your router {router}"),
         ),
         What::Skipped { count: n } => (
             "rows-3",
-            format!("{} not kept", count(*n, "more event", "more events")),
+            format!("{} not saved", count(*n, "more event", "more events")),
         ),
-        What::Raw { seconds, .. } => ("clock", format!("Left after {}", span(*seconds))),
+        What::Raw { seconds, .. } => ("clock", format!("Disconnected after {}", span(*seconds))),
+    }
+}
+
+/// The address in a web request, without its method.
+fn target(line: &str) -> &str {
+    match line.split_once(' ') {
+        Some((method, rest)) if rest.starts_with('/') && !method.contains('/') => rest,
+        _ => line,
     }
 }
 
@@ -216,12 +216,12 @@ pub fn kind(e: &Event) -> &'static str {
         What::Database { .. } => "Database",
         What::Request { .. } => "Request",
         What::Attack { .. } => "Attack",
-        What::Probe { .. } => "Knock",
+        What::Probe { .. } => "Port check",
         What::Scan { .. } => "Port scan",
         What::Sweep { .. } => "Address scan",
         What::Impostor { .. } => "Fake router",
-        What::Skipped { .. } => "Not kept",
-        What::Raw { .. } => "Disconnect",
+        What::Skipped { .. } => "Not saved",
+        What::Raw { .. } => "Disconnected",
     }
 }
 
@@ -274,30 +274,30 @@ pub fn details(e: &Event) -> Facts {
             tool,
             seconds,
         } => {
-            v.push(("Count", count.to_string()));
+            v.push(("Scanned", crate::words::count(*count, "port", "ports")));
             v.push(("Took", span(*seconds)));
             v.extend(tool.clone().map(|t| ("Tool", t)));
-            v.push(("Ports", joined(ports)));
+            v.push((some(*count, ports.len(), "Ports"), joined(ports)));
         }
         What::Sweep { addresses, list } => {
-            v.push(("Count", addresses.to_string()));
-            v.push(("Asked for", list.join(", ")));
+            v.push(("Scanned", count(*addresses, "address", "addresses")));
+            v.push((some(*addresses, list.len(), "Addresses"), list.join(", ")));
         }
         What::Impostor { router, was, now } => {
             v.push(("Router", router.clone()));
             v.push(("Was", was.clone()));
             v.push(("Now", now.clone()));
         }
-        What::Skipped { count: n } => v.push(("Count", n.to_string())),
+        What::Skipped { count: n } => v.push(("Left out", count(*n, "event", "events"))),
         What::Raw {
             data,
             seconds,
             received,
             sent,
         } => {
-            v.push(("Stayed", span(*seconds)));
-            v.push(("Received", count(*received as u32, "byte", "bytes")));
-            v.push(("Answered", count(*sent as u32, "byte", "bytes")));
+            v.push(("Lasted", span(*seconds)));
+            v.push(("It sent", count(*received as u32, "byte", "bytes")));
+            v.push(("It got", count(*sent as u32, "byte", "bytes")));
             more(&mut v, &printable(data));
         }
     }
@@ -318,32 +318,48 @@ fn printable(data: &str) -> String {
     out.trim_end().into()
 }
 
+/// A list's label: "Including" when it holds a part of the whole.
+fn some(all: u32, listed: usize, label: &'static str) -> &'static str {
+    if all as usize > listed {
+        "Including"
+    } else {
+        label
+    }
+}
+
 /// All that is known of a person.
 pub fn facts(p: &Person, time: impl Fn(u64) -> String) -> Facts {
     let text = |v: &Option<String>| v.clone().unwrap_or_default();
-    let number = |n: u32| match n {
+    let number = |n: u32, after: &str| match n {
         0 => String::new(),
-        n => thousands(n),
+        n => thousands(n) + after,
     };
     let d = &p.did;
+    let scanned: Vec<String> = [
+        (d.scanned, "port", "ports"),
+        (d.swept, "address", "addresses"),
+    ]
+    .into_iter()
+    .filter(|(n, ..)| *n > 0)
+    .map(|(n, one, many)| count(n, one, many))
+    .collect();
     let mut v = vec![
         ("To do", advice(p).to_string()),
-        ("Address", p.ip.clone()),
-        ("Name", text(&p.net_name)),
+        ("IP address", p.ip.clone()),
+        ("Router name", text(&p.net_name)),
         ("Maker", text(&p.maker)),
-        ("Hardware", text(&p.mac)),
-        ("System", text(&p.system)),
+        ("MAC address", text(&p.mac)),
+        ("Likely runs", text(&p.system)),
         ("First seen", time(p.first)),
         ("Last seen", time(p.last)),
-        ("Services", all_services(&p.ports)),
-        ("Logins", number(d.logins)),
+        ("Targets", all_services(&p.ports)),
+        ("Logins", number(d.logins, " tried")),
         ("Got in", if d.inside { "Yes" } else { "" }.into()),
-        ("SSH keys", number(d.keys)),
-        ("Commands", number(d.commands)),
-        ("Queries", number(d.queries)),
-        ("Attacks", number(d.attacks)),
-        ("Ports", number(d.scanned)),
-        ("Addresses", number(d.swept)),
+        ("SSH keys", number(d.keys, " tried")),
+        ("Commands", number(d.commands, " run")),
+        ("Queries", number(d.queries, " run")),
+        ("Attacks", number(d.attacks, " tried")),
+        ("Scanned", scanned.join(", ")),
     ];
     v.retain(|(_, value)| !value.is_empty());
     v
@@ -371,17 +387,17 @@ pub fn headline(p: &Person) -> String {
         format!("{} ({})", p.title(), p.ip)
     };
     let does = if p.did.impostor {
-        "poses as your router"
+        "claims to be your router"
     } else if p.did.inside {
-        "broke into a decoy"
+        "broke into a fake service"
     } else if p.did.logins > 0 || p.did.keys > 0 {
         "is guessing passwords"
     } else if p.did.commands > 0 || p.did.queries > 0 || p.did.attacks > 0 {
-        "is attacking a decoy"
+        "is attacking a fake service"
     } else if p.did.scanned > 0 || p.did.swept > 0 {
         "is scanning your network"
     } else {
-        "looked at a decoy"
+        "connected to a fake service"
     };
     if p.outside {
         format!("{who}, from the internet, {does}")
@@ -396,14 +412,14 @@ pub fn alert(p: &Person) -> String {
     s.push('\n');
     let mut done = deeds(p);
     if !p.ports.is_empty() {
-        done.push(format!("On {}", services(&p.ports)));
+        done.push(format!("Targets: {}", services(&p.ports)));
     }
     for d in done {
         s.push_str("\n• ");
         s.push_str(&d);
     }
     if let Some(sys) = &p.system {
-        s.push_str(&format!("\n• Runs {sys}, by the look of it"));
+        s.push_str(&format!("\n• Likely runs {sys}"));
     }
     s.push_str("\n\n");
     s.push_str(advice(p));
@@ -438,7 +454,7 @@ pub fn report(p: &Person, timeline: &[Event], time: impl Fn(u64) -> String) -> S
         }
     };
     if let Some(name) = &p.name {
-        row(&mut s, "", "Your name", name);
+        row(&mut s, "", "You call it", name);
     }
     for (k, v) in facts(p, &time) {
         row(&mut s, "", k, &v);
@@ -486,7 +502,7 @@ mod tests {
         assert_eq!(
             alert(&person()),
             "camera (192.168.1.37) is guessing passwords\n\n\
-             • Tried 1,200 logins\n• Scanned 40 ports\n• On SSH, MySQL and 2 more\n\n\
+             • Tried 1,200 logins\n• Scanned 40 ports\n• Targets: SSH, MySQL and 2 more\n\n\
              Take it off the network, change its password, update it"
         );
         let mut p = person();
@@ -507,7 +523,7 @@ mod tests {
             },
             ..Person::default()
         };
-        assert_eq!(short(&p), "Looked at Web");
+        assert_eq!(short(&p), "Connected to Web");
     }
 
     #[test]
@@ -534,7 +550,7 @@ mod tests {
             "t5  Login\n    Service     SSH, port 22\n    From        192.168.1.37:50412\n",
             "    User        root\n    Password    s3cret\"\n    Result      Refused\n",
             "    1 x root / s3cret\"  (SSH)\n",
-            "t6  Disconnect\n    Service     Telnet, port 23\n",
+            "t6  Disconnected\n    Service     Telnet, port 23\n",
             "    Data        \\xffa\n",
         ] {
             assert!(r.contains(part), "{part}\n---\n{r}");

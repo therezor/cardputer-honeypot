@@ -25,7 +25,11 @@ impl Disguises {
 
 impl Page for Disguises {
     fn title(&self) -> &str {
-        "Services"
+        "Fake services"
+    }
+
+    fn context(&self) -> Option<&str> {
+        Some("Settings")
     }
 
     fn icon(&self) -> &str {
@@ -33,7 +37,7 @@ impl Page for Disguises {
     }
 
     fn about(&self) -> &str {
-        "What the device poses as. Fewer services look more real. Custom picks them one by one."
+        "What this device pretends to run. A few that belong together look more real than all. Custom picks them one by one. SSH has its own switch in Settings: Fake SSH."
     }
 
     fn start(&mut self, _: &mut Cx) {
@@ -96,6 +100,10 @@ fn choices() -> impl Iterator<Item = Kind> {
 impl Page for Decoys {
     fn title(&self) -> &str {
         "Custom"
+    }
+
+    fn context(&self) -> Option<&str> {
+        Some("Fake services")
     }
 
     fn icon(&self) -> &str {

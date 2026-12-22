@@ -28,7 +28,7 @@ impl Disguise {
             Disguise::HomeServer => "Home server",
             Disguise::Database => "Database server",
             Disguise::Router => "Router or camera",
-            Disguise::Everything => "Everything",
+            Disguise::Everything => "All",
             Disguise::Custom => "Custom",
         }
     }

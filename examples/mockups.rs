@@ -106,7 +106,7 @@ const fn scene(name: &'static str, people: bool, keys: &'static str) -> Scene {
     Scene { name, people, keys }
 }
 
-/// Settings opens on Name; Services, Telegram, SSH and the router follow.
+/// Settings opens on the name; services, SSH, the router and Telegram follow.
 const SCENES: &[Scene] = &[
     scene("01-off", false, ""),
     scene("02-quiet", false, "enter"),
@@ -115,11 +115,7 @@ const SCENES: &[Scene] = &[
     scene("04-sweep", true, "enter\nmid"),
     scene("05-log", true, "5"),
     scene("06-log-empty", false, "5"),
-    scene(
-        "07-log-bot",
-        true,
-        "7\ndown\ndown\nenter\nconnected\nesc\nesc\n5",
-    ),
+    scene("07-log-bot", true, "7\nend\nenter\nconnected\nesc\nesc\n5"),
     scene("08-clear", true, "5\n7"),
     scene("09-attacker", true, "5\nenter"),
     scene("10-info", true, "5\nenter\n7"),
@@ -143,17 +139,23 @@ const SCENES: &[Scene] = &[
     scene("21-name", true, "7\nenter"),
     scene("22-services", true, "7\ndown\nenter"),
     scene("23-custom", true, "7\ndown\nenter\nend\nenter"),
-    scene("24-fake-ssh", true, "7\ndown\ndown\ndown\nenter"),
-    scene("30-telegram", true, "7\ndown\ndown\nenter"),
-    scene("31-token", true, "7\ndown\ndown\nenter\n6"),
-    scene("32-pair", true, "7\ndown\ndown\nenter\n6\ntoken"),
-    scene("33-connected", true, "7\ndown\ndown\nenter\nconnected"),
+    scene("24-fake-ssh", true, "7\ndown\ndown\nenter"),
+    scene("30-telegram", true, "7\nend\nenter"),
+    scene("31-token", true, "7\nend\nenter\n6"),
+    scene("32-pair", true, "7\nend\nenter\n6\ntoken"),
+    scene("33-connected", true, "7\nend\nenter\nconnected"),
+    scene(
+        "34-disconnect",
+        true,
+        "7\nend\nenter\nconnected\ndown\nenter",
+    ),
     scene("40-menu", true, "enter\n8"),
     scene("41-help", true, "help"),
     scene("42-no-helper", false, "enter"),
     scene("43-settings-warning", false, "enter\n7"),
     scene("50-paper-off", true, "palette Paper"),
     scene("51-paper-on", true, "enter\npalette Paper"),
+    scene("45-no-network", true, "enter"),
     scene("44-warning", false, "enter\n7\nenter"),
 ];
 
@@ -181,7 +183,10 @@ fn build(scene: &Scene, (w, h): (i32, i32), root: &Path) -> Driver {
     };
     let hive = Shared::new(env).unwrap();
     hive.pose_on(
-        "192.168.1.9".parse().unwrap(),
+        match &scene.name[..2] {
+            "45" => [0, 0, 0, 0].into(),
+            _ => [192, 168, 1, 9].into(),
+        },
         matches!(&scene.name[..2], "42" | "43" | "44"),
     );
     let mut d = Driver::sized(Home::new(hive.clone()), w, h);

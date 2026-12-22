@@ -41,9 +41,9 @@ impl Settings {
         v.extend([
             Item::Name,
             Item::Services,
-            Item::Telegram,
             Item::Ssh,
             Item::Router,
+            Item::Telegram,
         ]);
         v
     }
@@ -55,7 +55,7 @@ impl Settings {
     }
 
     fn ask_name(cx: &mut Cx, value: &str, error: Option<&str>) {
-        let d = Dialog::text("Name on the network", "NAS-BACKUP")
+        let d = Dialog::text("Fake name", "NAS-BACKUP")
             .value(value)
             .yes("save");
         let d = match error {
@@ -76,7 +76,7 @@ impl Page for Settings {
     }
 
     fn about(&self) -> &str {
-        "Name: what the network sees. Fake SSH: your own SSH stops while Honeypot runs, and comes back after. Name in router: your router lists the name too."
+        "Fake name: what other devices see this one as. Fake services: what it pretends to run. Fake SSH: your own SSH stops while Honeypot is watching, and comes back after. Fake name in router: your router lists it too. Telegram alerts: a message to your phone about each suspect."
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
@@ -93,7 +93,11 @@ impl Page for Settings {
             Item::Ssh if setup.replace_ssh => self.change(|s| s.replace_ssh = false),
             Item::Ssh => cx.ask(
                 ASK_SSH,
-                Dialog::confirm("Fake SSH?", "Yours is off while Honeypot runs.").yes("turn on"),
+                Dialog::confirm(
+                    "Turn on Fake SSH?",
+                    "Your own SSH stops while Honeypot is watching.",
+                )
+                .yes("turn on"),
             ),
             Item::Router => self.change(|s| s.tell_router = !s.tell_router),
             _ if !open => {}
@@ -135,13 +139,15 @@ impl Page for Settings {
             .into_iter()
             .map(|item| match item {
                 Item::Warning(i) => Row::link(&self.warnings[i].title).icon("triangle-alert"),
-                Item::Name => Row::link("Name").value(&e.setup.name).icon("tag"),
-                Item::Services => Row::link("Services")
+                Item::Name => Row::link("Fake name").value(&e.setup.name).icon("tag"),
+                Item::Services => Row::link("Fake services")
                     .value(e.setup.disguise.name())
                     .icon("server"),
-                Item::Telegram => Row::link("Telegram").value(bot).icon("bell"),
+                Item::Telegram => Row::link("Telegram alerts").value(bot).icon("bell"),
                 Item::Ssh => Row::toggle("Fake SSH", e.setup.replace_ssh).icon("square-terminal"),
-                Item::Router => Row::toggle("Name in router", e.setup.tell_router).icon("wifi"),
+                Item::Router => {
+                    Row::toggle("Fake name in router", e.setup.tell_router).icon("wifi")
+                }
             })
             .collect();
         ui.list(&self.list, &rows);

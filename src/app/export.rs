@@ -35,7 +35,10 @@ impl Export {
     }
 
     pub fn send(&self, cx: &mut Cx) {
-        let d = Dialog::confirm("Send to Telegram?", "It has the passwords they tried.");
+        let d = Dialog::confirm(
+            "Send the log to Telegram?",
+            "It holds every password that was tried.",
+        );
         cx.ask(ASK_SEND, d.yes("send"));
     }
 
@@ -68,10 +71,10 @@ impl Export {
         }
         let e = self.hive.engine();
         let Some(account) = &e.account else { return };
-        let config = telegram::send_document(account, &path.to_string_lossy(), "Honeypot report");
+        let config = telegram::send_document(account, &path.to_string_lossy(), "Honeypot log");
         let job = cx.spawn_with_input(&[&e.env.curl, "--config", "-"], config.as_bytes());
         self.sending = Some((job, String::new()));
-        cx.busy("Sending the report");
+        cx.busy("Sending the log");
     }
 
     pub fn picked(&mut self, pick: Pick, paths: Option<Vec<PathBuf>>, cx: &mut Cx) {
@@ -83,7 +86,7 @@ impl Export {
             return;
         };
         match self.write(&path) {
-            Ok(()) => cx.toast_tone(Tone::Ok, "Saved"),
+            Ok(()) => cx.toast_tone(Tone::Ok, "Log saved"),
             Err(e) => cx.toast_tone(Tone::Critical, &format!("Not saved: {e}")),
         }
     }
@@ -103,9 +106,9 @@ impl Export {
                 self.sending = None;
                 let _ = std::fs::remove_file(self.copy());
                 match reply {
-                    Reply::Ok(_) => cx.toast_tone(Tone::Ok, "Sent"),
+                    Reply::Ok(_) => cx.toast_tone(Tone::Ok, "Log sent"),
                     Reply::Offline => cx.toast_tone(Tone::Critical, "Telegram is out of reach"),
-                    _ => cx.toast_tone(Tone::Critical, "Telegram refused it"),
+                    _ => cx.toast_tone(Tone::Critical, "Telegram refused the file"),
                 }
             }
             _ => {}

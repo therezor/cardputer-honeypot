@@ -36,7 +36,7 @@ fn an_intruder_is_logged_noticed_and_kept() {
     };
     let n = r.d.notices();
     assert_eq!(n.len(), 1);
-    assert!(n[0].body.starts_with("Ran 1 command inside"), "{n:?}");
+    assert!(n[0].body.starts_with("Got in, 1 command"), "{n:?}");
     assert!(r.home.join(format!("data/log/{key}.jsonl")).exists());
 
     // The same pages a user would open, each within the design rules.
