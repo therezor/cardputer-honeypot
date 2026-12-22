@@ -1,0 +1,13 @@
+Package: cardputer-honeypot
+Version: 0.1.0
+Architecture: arm64
+Maintainer: therezor <15324879+therezor@users.noreply.github.com>
+Section: APPLaunch
+Priority: optional
+Depends: ca-certificates, curl, ieee-data, network-manager
+Homepage: https://github.com/therezor/cardputer-honeypot
+Description: Catches intruders inside your network
+ Poses as weak devices on your network: a file server, a database, a
+ camera. Nobody at home has a reason to log in to them, so whoever does
+ is worth a look. It names the device, logs what it did and tells you,
+ on the screen and by Telegram. SDK v1.

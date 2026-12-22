@@ -1,0 +1,43 @@
+[package]
+name = "cardputer-honeypot"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+publish = false
+
+[lib]
+name = "honeypot"
+
+[[bin]]
+name = "cardputer-honeypot"
+path = "src/main.rs"
+
+# Binds the low ports and opens the capture, then exits. See src/bin/helper.rs.
+[[bin]]
+name = "cardputer-honeypot-helper"
+path = "src/bin/helper.rs"
+
+[dependencies]
+gh0st-app = { git = "https://github.com/therezor/CardPuterZeroOS", branch = "sdk-v1" }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The SSH decoy: crypto is never ours to write. No I/O of its own.
+sunset = { version = "0.6", default-features = false, features = ["alloc", "larger"] }
+
+# Small and stripped for a 512 MB device, as Gh0st's own apps. The SDK is
+# written for panic = "abort": nothing in it catches a panic.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[workspace]
+exclude = ["vendor"]
+
+# One line changed: vendor/sunset/README.honeypot.md.
+[patch.crates-io]
+sunset = { path = "vendor/sunset" }

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Honeypot</title>
+<style>
+:root{color-scheme:light dark}
+body{font:18px system-ui,sans-serif;max-width:26em;margin:0 auto;padding:1.5em 1em}
+input,button{font:inherit;width:100%;box-sizing:border-box;padding:.8em;margin:.5em 0;border-radius:.5em;border:1px solid #8888}
+button{background:#d97706;color:#fff;border:0;font-weight:600}
+#say{min-height:3em}
+</style>
+<h1>Bot token</h1>
+<p>Paste the token that @BotFather gave you. It is scrambled before it leaves this phone.</p>
+<form id="f">
+<input id="t" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Bot token" placeholder="123456789:AAF...">
+<button>Send to Honeypot</button>
+</form>
+<p id="say" role="status"></p>
+<script>
+const say = s => { document.getElementById('say').textContent = s };
+let key = '';
+try { key = atob(location.hash.slice(1).replace(/-/g, '+').replace(/_/g, '/')) } catch (e) {}
+if (!key) say('Scan the code on the device again.');
+document.getElementById('f').onsubmit = async e => {
+  e.preventDefault();
+  const m = document.getElementById('t').value.match(/\d{5,16}:[\w-]{30,64}/);
+  if (!m || m[0].length > key.length) return say('That is not a bot token.');
+  let out = '';
+  for (let i = 0; i < m[0].length; i++)
+    out += (m[0].charCodeAt(i) ^ key.charCodeAt(i)).toString(16).padStart(2, '0');
+  try {
+    const r = await fetch(location.pathname, { method: 'POST', body: out });
+    say(r.ok ? 'Sent. Look at the device.' : 'The device did not take it. Scan again.');
+    if (r.ok) document.getElementById('f').remove();
+  } catch (e) { say('The device is out of reach. Is this phone on the same Wi-Fi?') }
+};
+</script>

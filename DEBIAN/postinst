@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+    systemctl enable cardputer-honeypot-helper.socket || true
+    # A restart, so an upgrade's new helper answers next.
+    systemctl stop cardputer-honeypot-helper.service || true
+    systemctl restart cardputer-honeypot-helper.socket || true
+fi
+exit 0

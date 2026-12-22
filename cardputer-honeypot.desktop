@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Honeypot
+Comment=Catches intruders inside your network
+Exec=/usr/share/APPLaunch/bin/cardputer-honeypot
+Icon=share/images/cardputer-honeypot.png
+Terminal=false
+X-Gh0st-SDK=1
+X-Gh0st-Screen=any
+X-Gh0st-Permissions=network
+X-Gh0st-Background=true

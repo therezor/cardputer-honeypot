@@ -1,0 +1,6 @@
+# The device is a Cortex-A53 without AES or SHA2 instructions. Code built with
+# them crashes there with SIGILL, so turn them off. rust-lld links the static
+# musl binary with no cross gcc.
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "target-cpu=cortex-a53", "-C", "target-feature=-aes,-sha2"]

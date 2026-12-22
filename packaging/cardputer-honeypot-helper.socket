@@ -1,0 +1,10 @@
+[Unit]
+Description=Honeypot helper socket
+
+[Socket]
+ListenSequentialPacket=/run/cardputer-honeypot/helper.sock
+SocketMode=0666
+DirectoryMode=0755
+
+[Install]
+WantedBy=sockets.target
