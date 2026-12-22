@@ -33,7 +33,7 @@ fn people(now: u64) -> String {
     let all = [
         person(
             "2857be010203",
-            r#""ip":"192.168.1.37","mac":"28:57:be:01:02:03","maker":"Hangzhou Hikvision","name":"Living-room camera","system":"Linux or Android","weight":"alarm","ports":[23,22,3306,80,445],"did":{"visits":9,"logins":214,"scanned":1000,"commands":4,"inside":true}"#,
+            r#""ip":"192.168.1.37","mac":"28:57:be:01:02:03","maker":"Hangzhou Hikvision","name":"Living-room camera","system":"Linux or Android","weight":"alarm","ports":[23,22,3306,80,445],"did":{"visits":9,"logins":214,"scanned":1000,"commands":4,"inside":true},"busy":BUSY"#,
             120,
         ),
         person(
@@ -52,7 +52,7 @@ fn people(now: u64) -> String {
             200_000,
         ),
     ];
-    format!("[{}]", all.join(","))
+    format!("[{}]", all.join(",")).replace("BUSY", &activity(now))
 }
 
 fn log(now: u64) -> String {
@@ -165,7 +165,6 @@ fn build(scene: &Scene, (w, h): (i32, i32), root: &Path) -> Driver {
     if scene.people {
         std::fs::write(dir.join("people.json"), people(now)).unwrap();
         std::fs::write(dir.join("log/2857be010203.jsonl"), log(now)).unwrap();
-        std::fs::write(dir.join("activity.json"), activity(now)).unwrap();
     }
     let env = Env {
         helper: "/nowhere".into(),

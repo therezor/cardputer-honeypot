@@ -66,6 +66,8 @@ pub struct Person {
     /// Decoy ports it opened, in the order it did.
     pub ports: Vec<u16>,
     pub did: Did,
+    /// Looks and alarms by half hour, for the last day.
+    pub busy: BTreeMap<u64, (u32, u32)>,
 }
 
 impl Person {
@@ -106,6 +108,15 @@ impl Person {
             | What::Skipped { .. }
             | What::Raw { .. } => {}
         }
+        let slot = e.at / SLOT;
+        let n = self.busy.entry(slot).or_default();
+        up(match e.what.weight() {
+            Weight::Alarm => &mut n.1,
+            Weight::Look => &mut n.0,
+        });
+        // A clock set back must not keep slots from the future for ever.
+        self.busy
+            .retain(|s, _| (slot.saturating_sub(SLOTS as u64)..=slot).contains(s));
         self.last = self.last.max(e.at);
         self.weight = self.weight.max(e.what.weight());
         if e.port != 0 && !self.ports.contains(&e.port) && self.ports.len() < PORTS_MAX {
@@ -145,8 +156,6 @@ pub struct Book {
     /// Lines not yet written, by key.
     waiting: HashMap<String, String>,
     pace: HashMap<String, Pace>,
-    /// Looks and alarms by half hour.
-    activity: BTreeMap<u64, (u32, u32)>,
     dirty: bool,
     /// Events since the app opened, so a page can tell there is news.
     pub recorded: u32,
@@ -161,7 +170,6 @@ impl Book {
         Book {
             dir: PathBuf::new(),
             people: Vec::new(),
-            activity: BTreeMap::new(),
             waiting: HashMap::new(),
             pace: HashMap::new(),
             dirty: false,
@@ -184,30 +192,27 @@ impl Book {
         Book {
             dir: dir.to_path_buf(),
             people: people.into_iter().filter(|p| safe(&p.key)).collect(),
-            activity: fs::read(dir.join("activity.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default(),
             ..Book::empty()
         }
     }
 
-    fn count(&mut self, at: u64, alarm: bool) {
-        let slot = at / SLOT;
-        let n = self.activity.entry(slot).or_default();
-        let n = if alarm { &mut n.1 } else { &mut n.0 };
-        *n = n.saturating_add(1);
-        // A clock set back must not keep slots from the future for ever.
-        self.activity
-            .retain(|s, _| (slot.saturating_sub(SLOTS as u64)..=slot).contains(s));
-    }
-
     /// Looks and alarms in each half hour of the last day, oldest first.
+    /// Added up from the people, so whoever is deleted leaves the graph too.
     pub fn activity(&self, now: u64) -> [(u32, u32); SLOTS] {
         let last = now / SLOT;
         std::array::from_fn(|i| {
             let slot = (last + 1 + i as u64).saturating_sub(SLOTS as u64);
-            self.activity.get(&slot).copied().unwrap_or_default()
+            let all = self.people.iter().filter_map(|p| {
+                let &(looks, alarms) = p.busy.get(&slot)?;
+                Some(if p.trusted {
+                    (looks.saturating_add(alarms), 0)
+                } else {
+                    (looks, alarms)
+                })
+            });
+            all.fold((0u32, 0u32), |a, b| {
+                (a.0.saturating_add(b.0), a.1.saturating_add(b.1))
+            })
         })
     }
 
@@ -264,8 +269,6 @@ impl Book {
         };
         p.add(e);
         self.recorded = self.recorded.wrapping_add(1);
-        let alarm = e.what.weight() == Weight::Alarm && !p.trusted;
-        self.count(e.at, alarm);
         self.dirty = true;
         let pace = self.pace.entry(key.into()).or_insert(Pace {
             minute: 0,
@@ -355,10 +358,6 @@ impl Book {
         let new = self.dir.join("people.json.new");
         fs::write(&new, serde_json::to_vec(&self.people)?)?;
         fs::rename(&new, self.dir.join("people.json"))?;
-        fs::write(
-            self.dir.join("activity.json"),
-            serde_json::to_vec(&self.activity)?,
-        )?;
         self.dirty = false;
         Ok(())
     }
@@ -381,7 +380,6 @@ impl Book {
         if let Some(key) = least {
             self.delete(&key);
         }
-        self.activity.clear();
     }
 
     pub fn delete(&mut self, key: &str) {
@@ -512,6 +510,28 @@ pub mod tests {
         assert!(p.suspicious());
         let t = b.timeline(&key, 2);
         assert_eq!(t, [login(101), login(102)]);
+    }
+
+    #[test]
+    fn the_graph_goes_with_the_log() {
+        let dir = Scratch::new("graph");
+        let mut b = Book::open(&dir.0);
+        let at = 1_000_000;
+        for n in [7, 8] {
+            let (key, _) = b.meet(&who(n), at).unwrap();
+            b.record(&key, &login(at));
+        }
+        let alarms = |b: &Book| b.activity(at).iter().map(|s| s.1).sum::<u32>();
+        assert_eq!(alarms(&b), 2);
+        let key = b.people()[0].key.clone();
+        b.edit(&key, |p| p.trusted = true);
+        assert_eq!(alarms(&b), 1);
+        b.delete(&key);
+        b.flush().unwrap();
+        let mut b = Book::open(&dir.0);
+        assert_eq!(alarms(&b), 1);
+        b.clear();
+        assert_eq!(b.activity(at), [(0, 0); SLOTS]);
     }
 
     #[test]

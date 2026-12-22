@@ -102,6 +102,9 @@ fn enter_deletes_a_device_and_clears_the_log() {
         r.press(keys.trim_start_matches("5\n").trim_start_matches("enter\n"));
         r.press("enter").pump(20);
         assert!(r.hive.engine().book.people().is_empty(), "{keys}");
+        let e = r.hive.engine();
+        let day = e.book.activity(e.now().wall);
+        assert!(day.iter().all(|n| *n == (0, 0)), "the graph stayed: {keys}");
     }
 }
 
