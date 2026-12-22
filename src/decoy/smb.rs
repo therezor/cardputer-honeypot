@@ -211,9 +211,7 @@ impl Smb {
 
     fn old(&mut self, io: &mut Io) {
         if !std::mem::replace(&mut self.named, true) {
-            io.saw(What::Attack {
-                line: "SMB 1 only, as old worms speak".into(),
-            });
+            io.saw(What::attack("SMB 1 only, as old worms speak".into()));
         }
     }
 }

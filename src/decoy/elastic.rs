@@ -20,7 +20,7 @@ impl Site for Elastic {
         };
         // The front page is a look; asking for the data isn't.
         io.saw(if req.path == "/" {
-            What::Request { line: text }
+            What::request(text)
         } else {
             What::Query { text }
         });

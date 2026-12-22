@@ -4,10 +4,10 @@ use super::phone::Phone;
 use super::{Shared, Wish};
 use crate::telegram::{self, Account, Reply};
 use gh0st_app::prelude::*;
+use std::cell::Cell;
+use std::rc::Rc;
 
 const TYPE: u32 = 1;
-const PHONE: u32 = 2;
-const TEST: u32 = 4;
 
 const ASK_TOKEN: u32 = 1;
 const ASK_OFF: u32 = 2;
@@ -22,28 +22,38 @@ struct Check {
 pub struct Alerts {
     hive: Shared,
     list: List,
-    scroll: Scroll,
+    /// The page a phone sends the token to, until a bot is connected.
+    phone: Option<Phone>,
     check: Option<Check>,
-    /// The phone page above may have ended with a token.
-    result: Handoff,
+    /// The pairing page above ended well.
+    paired: Rc<Cell<bool>>,
 }
-
-/// What a page above hands back when it closes.
-pub type Handoff = std::rc::Rc<std::cell::RefCell<Option<String>>>;
 
 impl Alerts {
     pub fn new(hive: Shared) -> Alerts {
         Alerts {
             hive,
             list: List::new(),
-            scroll: Scroll::new(),
+            phone: None,
             check: None,
-            result: Handoff::default(),
+            paired: Rc::default(),
         }
     }
 
     fn connected(&self) -> bool {
         self.hive.engine().account.is_some()
+    }
+
+    fn open(&mut self, cx: &mut Cx) {
+        let mut phone = Phone::new(self.hive.clone());
+        phone.open(cx);
+        self.phone = Some(phone);
+    }
+
+    fn shut(&mut self, cx: &mut Cx) {
+        if let Some(p) = self.phone.take() {
+            p.shut(cx);
+        }
     }
 
     fn check(&mut self, token: String, cx: &mut Cx) {
@@ -66,16 +76,9 @@ impl Alerts {
             ASK_TOKEN,
             match error {
                 Some(e) => d.error(e),
-                None => d.line("From @BotFather. Ctrl+V pastes"),
+                None => d,
             },
         );
-    }
-
-    fn take(&mut self, cx: &mut Cx) {
-        let got = self.result.borrow_mut().take();
-        if let Some(t) = got {
-            self.check(t, cx);
-        }
     }
 }
 
@@ -89,46 +92,52 @@ impl Page for Alerts {
     }
 
     fn about(&self) -> &str {
-        "Alerts always show on this device. With a Telegram bot of your own they reach your phone too. Passwords are left out of them. The bot's token is kept in your keyring."
+        "Alerts on your phone, from a bot of your own.\n\n1. Send /newbot to @BotFather in Telegram and copy the token.\n2. Scan the code here and paste the token on the page it opens, or press Type.\n\nPasswords are never in an alert."
     }
 
     fn commands(&self, c: &mut Commands) {
-        if self.connected() {
-            c.add(
-                Command::action(TEST, "Send a test")
-                    .keys("t")
-                    .chip(6, "bell", "Test"),
-            );
-        } else {
-            c.add(
-                Command::action(PHONE, "Token from my phone")
-                    .keys("p")
-                    .chip(5, "smartphone", "Phone")
-                    .opens(),
-            );
+        if !self.connected() {
             c.add(
                 Command::action(TYPE, "Type the token")
-                    .keys("t")
-                    .chip(7, "keyboard", "Type")
+                    .chip(6, "keyboard", "Type")
                     .opens(),
             );
         }
     }
 
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
-        match id {
-            TYPE => Alerts::ask(cx, "", None),
-            PHONE => cx.push(Phone::new(self.hive.clone(), self.result.clone())),
-            TEST => {
-                self.hive.wish(Wish::TestAlert);
-                cx.toast("Test sent. Look at Telegram");
-            }
-            _ => {}
+        if id == TYPE {
+            Alerts::ask(cx, "", None);
         }
     }
 
+    fn start(&mut self, cx: &mut Cx) {
+        if !self.connected() {
+            self.open(cx);
+        }
+    }
+
+    fn stop(&mut self, cx: &mut Cx) {
+        self.shut(cx);
+    }
+
     fn uncovered(&mut self, cx: &mut Cx) {
-        self.take(cx);
+        if !self.paired.get() && self.phone.is_none() && !self.connected() {
+            self.open(cx);
+        }
+    }
+
+    fn ready(&mut self, w: Watch, cx: &mut Cx) {
+        let token = self.phone.as_mut().and_then(|p| p.ready(w, cx));
+        if let Some(t) = token {
+            self.check(t, cx);
+        }
+    }
+
+    fn timer(&mut self, t: Timer, cx: &mut Cx) {
+        if self.phone.as_ref().is_some_and(|p| p.over(t)) {
+            cx.back();
+        }
     }
 
     fn answer(&mut self, id: u32, a: Answer, cx: &mut Cx) {
@@ -137,7 +146,10 @@ impl Page for Alerts {
                 Some(t) => self.check(t, cx),
                 None => Alerts::ask(cx, &text, Some("That isn't a bot token")),
             },
-            (ASK_OFF, Answer::Yes(_)) => self.hive.wish(Wish::Account(None)),
+            (ASK_OFF, Answer::Yes(_)) => {
+                self.hive.wish(Wish::Account(None));
+                cx.back();
+            }
             _ => {}
         }
     }
@@ -158,7 +170,9 @@ impl Page for Alerts {
                 match Reply::read(&c.out) {
                     Reply::Ok(v) => match telegram::bot_name(&v) {
                         Some(bot) => {
-                            cx.push(Pair::new(self.hive.clone(), c.token, bot));
+                            self.shut(cx);
+                            let done = self.paired.clone();
+                            cx.push(Pair::new(self.hive.clone(), c.token, bot, done));
                         }
                         None => bad(cx, "Telegram's answer made no sense"),
                     },
@@ -173,18 +187,16 @@ impl Page for Alerts {
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
         if !self.connected() {
-            self.scroll.key(key);
             return;
         }
         match self.list.key(key) {
-            Some(Action::Open(1)) => self.command(TEST, Step::Run, cx),
+            Some(Action::Open(1)) => {
+                self.hive.wish(Wish::TestAlert);
+                cx.toast("Test sent");
+            }
             Some(Action::Open(2)) => cx.ask(
                 ASK_OFF,
-                Dialog::confirm(
-                    "Disconnect Telegram?",
-                    "Alerts will only show on this device.",
-                )
-                .yes("disconnect"),
+                Dialog::confirm("Disconnect Telegram?", "").yes("disconnect"),
             ),
             _ => {}
         }
@@ -192,26 +204,22 @@ impl Page for Alerts {
 
     fn draw(&self, ui: &mut Ui) {
         let e = self.hive.engine();
-        if let Some(a) = &e.account {
-            let bot = format!("@{}", a.bot);
-            let waiting = e.outbox.len().to_string();
-            let mut rows = vec![
-                Row::info("Alerts go to", &a.to)
-                    .icon("smartphone")
-                    .note(&bot),
-                Row::link("Send a test").icon("bell"),
-                Row::link("Disconnect").icon("x").danger(),
-            ];
-            if !e.outbox.is_empty() {
-                rows.push(Row::info("Waiting to go out", &waiting).icon("clock"));
+        let Some(a) = &e.account else {
+            if let Some(p) = &self.phone {
+                p.draw(ui);
             }
-            return ui.list(&self.list, &rows);
+            return;
+        };
+        let waiting = e.outbox.len().to_string();
+        let mut rows = vec![
+            Row::info("Alerts go to", &a.to).icon("smartphone"),
+            Row::link("Send a test").icon("bell"),
+            Row::link("Disconnect").icon("x").danger(),
+        ];
+        if !e.outbox.is_empty() {
+            rows.push(Row::info("Waiting", &waiting).icon("clock"));
         }
-        ui.heading("Alerts on your phone");
-        ui.scroll_text(
-            &self.scroll,
-            "1. In Telegram, send /newbot to @BotFather\n2. Copy the token it gives you\n3. Press 5 to send it here from your phone, or 7 to type it.",
-        );
+        ui.list(&self.list, &rows);
     }
 }
 
@@ -226,10 +234,11 @@ struct Pair {
     job: Option<(Job, String)>,
     again: Option<Timer>,
     trouble: Option<&'static str>,
+    done: Rc<Cell<bool>>,
 }
 
 impl Pair {
-    fn new(hive: Shared, token: String, bot: String) -> Pair {
+    fn new(hive: Shared, token: String, bot: String, done: Rc<Cell<bool>>) -> Pair {
         Pair {
             hive,
             token,
@@ -239,6 +248,7 @@ impl Pair {
             job: None,
             again: None,
             trouble: None,
+            done,
         }
     }
 
@@ -312,6 +322,7 @@ impl Page for Pair {
                                 to: to.clone(),
                             })));
                             self.hive.wish(Wish::TestAlert);
+                            self.done.set(true);
                             cx.toast_tone(Tone::Ok, &format!("Connected to {to}"));
                             return cx.back();
                         }
@@ -342,8 +353,8 @@ impl Page for Pair {
             ui,
             &self.link(),
             &[
-                ("1. Scan it", "Opens your bot"),
-                ("2. Press Start", self.trouble.unwrap_or("Waiting")),
+                ("1. Scan", "opens your bot"),
+                ("2. Press Start", self.trouble.unwrap_or("waiting")),
             ],
         );
     }

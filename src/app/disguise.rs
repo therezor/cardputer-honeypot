@@ -33,7 +33,7 @@ impl Page for Disguises {
     }
 
     fn about(&self) -> &str {
-        "Pick what an intruder will take this device for. Fewer services look more real."
+        "What the device poses as. Fewer services look more real. Custom picks them one by one."
     }
 
     fn start(&mut self, _: &mut Cx) {
@@ -64,11 +64,7 @@ impl Page for Disguises {
         let s = self.setup();
         let rows: Vec<Row> = Disguise::ALL
             .iter()
-            .map(|d| {
-                Row::pick(d.name(), *d == s.disguise)
-                    .icon(d.icon())
-                    .note(d.about())
-            })
+            .map(|d| Row::pick(d.name(), *d == s.disguise).icon(d.icon()))
             .collect();
         ui.list(&self.list, &rows);
     }

@@ -17,6 +17,7 @@ pub use home::Home;
 use crate::engine::{Engine, Env};
 use crate::setup::Setup;
 use crate::telegram::Account;
+use gh0st_app::gfx::{Rect, text, widgets};
 use gh0st_app::prelude::*;
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::io::{Read, Write};
@@ -122,6 +123,51 @@ fn qr(ui: &mut Ui, text: &str, lines: &[(&str, &str)]) {
     let mut r = ui.rest();
     r.h = r.h.min(r.w * 2 / 3);
     ui.region(r, |ui| ui.qr(text, lines));
+}
+
+/// Labels at the left, values beside them. A long value goes below its
+/// label, over the whole width.
+fn fields(ui: &mut Ui, scroll: &Scroll, all: &[(&str, String)]) {
+    let t = *ui.theme();
+    let (f, h) = (t.f.small, t.m.line_h);
+    let (x, w) = ui.column();
+    let w = w - t.m.scrollbar_w;
+    let side = all.iter().map(|(k, _)| f.measure(k)).max().unwrap_or(0) + t.m.pad;
+    let mut lines: Vec<(Option<&str>, i32, String)> = Vec::new();
+    for (k, v) in all {
+        let beside = text::wrap(f, v, w - side);
+        let fits = beside.iter().all(|l| f.measure(l) <= w - side);
+        if beside.len() <= 3 && fits {
+            let label = std::iter::once(Some(*k)).chain(std::iter::repeat(None));
+            lines.extend(label.zip(beside).map(|(k, l)| (k, side, l)));
+        } else {
+            lines.push((Some(k), 0, String::new()));
+            for l in v.lines() {
+                // A web address has no space to break at.
+                let long = l.split(' ').any(|word| f.measure(word) > w);
+                let parts = if long {
+                    f.wrap_chars(l, w)
+                } else {
+                    text::wrap(f, l, w)
+                };
+                lines.extend(parts.into_iter().map(|l| (None, 0, l)));
+            }
+        }
+    }
+    let r = ui.rest();
+    let visible = (r.h / h).max(1) as usize;
+    let first = scroll.layout(lines.len(), visible);
+    let c = ui.canvas();
+    for (i, (k, at, l)) in (0..).zip(lines.iter().skip(first).take(visible)) {
+        let base = r.y + i * h + (h + f.cap()) / 2;
+        if let Some(k) = k {
+            f.draw(c, x, base, k, t.c.muted);
+        }
+        f.draw_elided(c, x + at, base, l, w - at, t.c.fg);
+    }
+    let track = Rect::new(x, r.y, w, visible as i32 * h);
+    widgets::scrollbar(c, &t, track, first, visible, lines.len());
+    ui.take(r.h);
 }
 
 /// Opens the app on the device, or under `--sim DIR` on a PC.

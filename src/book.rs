@@ -98,7 +98,7 @@ impl Person {
             What::Query { .. } | What::Database { .. } => up(&mut d.queries),
             What::Attack { .. } => up(&mut d.attacks),
             What::Scan { count, .. } => d.scanned = d.scanned.max(*count),
-            What::Sweep { addresses } => d.swept = d.swept.max(*addresses),
+            What::Sweep { addresses, .. } => d.swept = d.swept.max(*addresses),
             What::Impostor { .. } => d.impostor = true,
             What::Client { .. }
             | What::Request { .. }
@@ -278,6 +278,7 @@ impl Book {
                 out.push_str(&line(&Event {
                     at: e.at,
                     port: 0,
+                    from: String::new(),
                     what,
                 }));
             }
@@ -465,6 +466,7 @@ pub mod tests {
         Event {
             at,
             port: 22,
+            from: String::new(),
             what: What::Login {
                 user: "root".into(),
                 password: Some("x".into()),
@@ -485,6 +487,7 @@ pub mod tests {
             &Event {
                 at: 100,
                 port: 22,
+                from: String::new(),
                 what: What::Visit,
             },
         );
@@ -529,6 +532,7 @@ pub mod tests {
         let big = |at| Event {
             at,
             port: 23,
+            from: String::new(),
             what: What::raw(&[b'a'; 60_000]),
         };
         for i in 0..14 {

@@ -65,7 +65,7 @@ impl Telnet {
             Stage::User if line.is_empty() => io.say(format!("\r\n{} login: ", io.host.name)),
             // A scanner's greeting in another protocol, not a name.
             Stage::User if line.contains([' ', ':']) => {
-                io.saw(What::Request { line });
+                io.saw(What::request(line));
                 io.say(format!("\r\n{} login: ", io.host.name));
             }
             Stage::User => {
@@ -178,7 +178,7 @@ mod tests {
         let (mut t, _) = Talk::new(Kind::Telnet);
         for line in ["GET / HTTP/1.0", "Via: SIP/2.0/TCP nm"] {
             assert!(t.text(format!("{line}\r\n")).ends_with("login: "));
-            assert_eq!(t.seen.pop(), Some(What::Request { line: line.into() }));
+            assert_eq!(t.seen.pop(), Some(What::request(line.into())));
         }
     }
 

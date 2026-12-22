@@ -115,7 +115,12 @@ struct Conn {
     kind: Kind,
     decoy: Box<dyn Decoy>,
     person: String,
+    /// Its address and port.
+    from: String,
     raw: Vec<u8>,
+    /// Bytes each way. `raw` stops at its own limit.
+    received: u64,
+    sent: u64,
     since: u64,
     last: u64,
 }
@@ -679,7 +684,7 @@ impl Engine {
         Some(key)
     }
 
-    fn saw(&mut self, cx: &mut Cx, person: &str, port: u16, what: What) {
+    fn saw(&mut self, cx: &mut Cx, person: &str, (port, from): (u16, &str), what: What) {
         let now = self.now();
         let again = match &what {
             What::Visit => Some(String::new()),
@@ -697,7 +702,14 @@ impl Engine {
         }
         let alarm = what.weight() == Weight::Alarm;
         let at = now.wall;
-        self.book.record(person, &Event { at, port, what });
+        let from = from.to_string();
+        let e = Event {
+            at,
+            port,
+            from,
+            what,
+        };
+        self.book.record(person, &e);
         if alarm && self.book.get(person).is_some_and(|p| !p.trusted) {
             self.pace.note(person, now.steady);
         }
@@ -711,7 +723,7 @@ impl Engine {
         if let Some(system) = f.system {
             self.book.edit(&key, |p| p.system = Some(system.into()));
         }
-        self.saw(cx, &key, 0, f.what);
+        self.saw(cx, &key, (0, ""), f.what);
     }
 
     /// Reads allowed this second. False once a flood has used them up.
@@ -786,7 +798,8 @@ impl Engine {
             let Some(person) = self.meet(&who) else {
                 continue;
             };
-            self.saw(cx, &person, kind.port(), What::Visit);
+            let peer = std::net::SocketAddr::new(ip, from.port()).to_string();
+            self.saw(cx, &person, (kind.port(), &peer), What::Visit);
             if self.conns.values().filter(|c| c.person == person).count() >= CONNS_EACH
                 || sys::set_nonblocking(s.as_raw_fd()).is_err()
             {
@@ -803,7 +816,10 @@ impl Engine {
                     kind,
                     decoy,
                     person,
+                    from: peer,
                     raw: Vec::new(),
+                    received: 0,
+                    sent: 0,
                     since: now,
                     last: now,
                 },
@@ -822,6 +838,7 @@ impl Engine {
                 Ok(0) => return self.close(cx, w),
                 Ok(n) => {
                     c.last = (self.env.clock)().steady;
+                    c.received += n as u64;
                     let room = RAW_MAX - c.raw.len();
                     c.raw.extend(&buf[..n.min(room)]);
                     self.turn(cx, w, Some(&buf[..n]));
@@ -851,10 +868,13 @@ impl Engine {
         // An answer that doesn't fit the socket's buffer has a reader who
         // doesn't read: no reason to keep it.
         let sent = io.out.is_empty() || c.s.write(&io.out).is_ok_and(|n| n == io.out.len());
-        let (person, port) = (c.person.clone(), c.kind.port());
+        if sent {
+            c.sent += io.out.len() as u64;
+        }
+        let (person, port, from) = (c.person.clone(), c.kind.port(), c.from.clone());
         let (seen, close) = (std::mem::take(&mut io.seen), io.close || !sent);
         for what in seen {
-            self.saw(cx, &person, port, what);
+            self.saw(cx, &person, (port, &from), what);
         }
         if close {
             self.close(cx, w);
@@ -875,10 +895,22 @@ impl Engine {
                 break;
             }
         }
-        // SSH's bytes are encrypted: they tell nothing.
-        if !c.raw.is_empty() && c.kind != Kind::Ssh {
-            self.saw(cx, &c.person, c.kind.port(), What::raw(&c.raw));
+        let seconds = self.now().steady.saturating_sub(c.since) as u32;
+        if c.received == 0 && seconds == 0 {
+            return;
         }
+        // SSH's bytes are encrypted: they tell nothing.
+        let raw = if c.kind == Kind::Ssh { &[] } else { &c.raw[..] };
+        let what = match What::raw(raw) {
+            What::Raw { data, .. } => What::Raw {
+                data,
+                seconds,
+                received: c.received,
+                sent: c.sent,
+            },
+            w => w,
+        };
+        self.saw(cx, &c.person, (c.kind.port(), &c.from), what);
     }
 
     #[cfg(not(target_os = "linux"))]

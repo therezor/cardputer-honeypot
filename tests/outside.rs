@@ -53,11 +53,11 @@ fn telegram_pairs_sends_and_recovers() {
     r.setting(TELEGRAM);
     lint(&mut r.d, "telegram");
     // Typed wrong, then right.
-    r.press("7\ntype nonsense\nenter");
+    r.press("6\ntype nonsense\nenter");
     assert_eq!(r.d.dialog().unwrap().1, Some("That isn't a bot token"));
     lint(&mut r.d, "token");
     r.d.set_clipboard(TOKEN.as_bytes());
-    r.press("esc\n7\nctrl+v\nenter").jobs(4000);
+    r.press("esc\n6\nctrl+v\nenter").jobs(4000);
     assert_eq!(r.d.title(), "Pair");
     lint(&mut r.d, "pair");
     assert!(r.hive.engine().account.is_none());
@@ -147,7 +147,7 @@ fn ssh_is_left_alone_until_asked_and_always_comes_back() {
     // Stop gives it back, and so does closing the app.
     r.press("5").jobs(4000);
     assert!(dir.join("on").exists());
-    r.press("5").jobs(4000);
+    r.press("enter").jobs(4000);
     assert!(!dir.join("on").exists());
     r.d.terminate();
     assert!(dir.join("on").exists());
@@ -200,7 +200,7 @@ fn the_router_gets_the_name_and_loses_it_again() {
         (read(&dir, "name").as_str(), read(&dir, "send").as_str()),
         ("\n", "default\n")
     );
-    r.press("5").jobs(4000);
+    r.press("enter").jobs(4000);
     assert_eq!(read(&dir, "name"), "FINANCE-DB\n");
     r.d.terminate();
     assert_eq!(read(&dir, "name"), "\n");
@@ -214,7 +214,6 @@ fn the_phone_page_sends_the_token_scrambled() {
     let curl = stand_in(&dir, "curl", &format!("FAKE_CURL_LOG={}", log.display()));
     let mut r = rig_with("phone", |e| e.curl = curl);
     r.setting(TELEGRAM);
-    r.press("5").pump(20);
     let url = r.hive.qr().unwrap();
     assert!(!url.split('#').next().unwrap().contains(TOKEN));
 
@@ -226,7 +225,7 @@ fn the_phone_page_sends_the_token_scrambled() {
     let mut answer = String::new();
     std::io::Read::read_to_string(&mut s, &mut answer).unwrap();
     assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
-    assert_eq!(r.d.title(), "From your phone");
+    assert_eq!(r.d.title(), "Telegram");
 
     // The page's own script, in Node, which GitHub's runners have too.
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/phone.mjs");

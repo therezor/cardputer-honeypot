@@ -31,7 +31,7 @@ impl Site for Docker {
             clean(&[req.line.as_bytes(), b" ", &req.body].concat())
         };
         io.saw(if req.method == "GET" || req.method == "HEAD" {
-            What::Request { line }
+            What::request(line)
         } else {
             What::Command { line }
         });

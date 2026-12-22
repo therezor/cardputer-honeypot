@@ -41,11 +41,15 @@ fn an_intruder_is_logged_noticed_and_kept() {
 
     // The same pages a user would open, each within the design rules.
     lint(&mut r.d, "home");
-    for page in ["log", "attacker", "events", "event"] {
-        r.press("enter");
+    for (keys, page) in [("6", "log"), ("enter", "attacker"), ("enter", "event")] {
+        r.press(keys);
         lint(&mut r.d, page);
     }
-    assert_eq!(r.d.depth(), 5);
+    assert_eq!(r.d.depth(), 4);
+    let log = std::fs::read_to_string(r.home.join(format!("data/log/{key}.jsonl"))).unwrap();
+    for part in [r#""from":"127.0.0.1:"#, r#""seconds":"#, r#""sent":"#] {
+        assert!(log.contains(part), "{part}: {log}");
+    }
 
     r.d.terminate();
     assert!(r.d.quit());
@@ -71,7 +75,7 @@ fn stop_closes_the_ports() {
     r.d.pump(20);
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
     lint(&mut r.d, "stopped");
-    r.press("5");
+    r.press("enter");
     assert_eq!(r.hive.engine().state, State::On);
 }
 
@@ -140,16 +144,15 @@ fn new_services_change_the_decoys() {
 }
 
 #[test]
-fn the_log_is_exported_and_cleared() {
+fn the_day_shows_an_attack() {
     let mut r = rig("export");
     let mut s = r.connect(Kind::Ftp);
     r.say(&mut s, "USER admin\r\n");
     r.say(&mut s, "PASS s3cret\r\n");
     r.pass(6);
-    r.press("6\n6");
-    lint(&mut r.d, "export");
-    assert_eq!(r.d.title(), "Export");
-    r.press("esc\nesc");
+    r.press("6");
+    lint(&mut r.d, "log");
+    r.press("esc");
     let day = r.hive.engine().book.activity(r.hive.engine().now().wall);
     assert!(day.last().unwrap().1 > 0, "{day:?}");
 }
@@ -182,8 +185,11 @@ fn a_silent_scan_alerts_and_trust_silences_it() {
     assert_eq!(r.d.notices().len(), 1);
     assert_eq!(r.d.notices()[0].body, "Scanned 5 ports");
     r.pass(8);
-    r.press("enter\nenter");
+    r.press("6\nenter");
     lint(&mut r.d, "scan");
+    r.press("7");
+    lint(&mut r.d, "info");
+    r.press("esc");
     r.press("5");
     r.d.pump(20);
     assert_eq!(r.hive.engine().suspicious(), 0);

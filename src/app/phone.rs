@@ -6,7 +6,6 @@
 //! gets noise. The key is as long as the token and used once.
 
 use super::Shared;
-use super::telegram::Handoff;
 use crate::bytes::{hex, random};
 use crate::{sys, telegram};
 use gh0st_app::prelude::*;
@@ -24,7 +23,6 @@ const LIFE_MS: u64 = 10 * 60 * 1000;
 
 pub struct Phone {
     hive: Shared,
-    result: Handoff,
     path: String,
     pad: [u8; PAD],
     listener: Option<(Watch, TcpListener)>,
@@ -33,10 +31,9 @@ pub struct Phone {
 }
 
 impl Phone {
-    pub fn new(hive: Shared, result: Handoff) -> Phone {
+    pub fn new(hive: Shared) -> Phone {
         Phone {
             hive,
-            result,
             path: hex(&random::<2>()),
             pad: random(),
             listener: None,
@@ -98,19 +95,20 @@ impl Phone {
         }
     }
 
-    fn read(&mut self, w: Watch, cx: &mut Cx) {
-        let Some((s, got)) = self.conns.get_mut(&w) else {
-            return;
-        };
+    fn read(&mut self, w: Watch, cx: &mut Cx) -> Option<String> {
+        let (s, got) = self.conns.get_mut(&w)?;
         let mut buf = [0u8; 2048];
         match s.read(&mut buf) {
             Ok(n) if n > 0 => got.extend(&buf[..n]),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
-            _ => return self.close(w, cx),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return None,
+            _ => {
+                self.close(w, cx);
+                return None;
+            }
         }
         let request = got.clone();
         let (status, body, token) = match self.answer(&request) {
-            Answered::More => return,
+            Answered::More => return None,
             Answered::Page => ("200 OK", PAGE, None),
             Answered::Token(t) => ("200 OK", "ok", Some(t)),
             Answered::No => ("404 Not Found", "", None),
@@ -127,10 +125,7 @@ impl Phone {
             let _ = s.shutdown(Shutdown::Write);
         }
         self.close(w, cx);
-        if let Some(t) = token {
-            *self.result.borrow_mut() = Some(t);
-            cx.back();
-        }
+        token
     }
 
     fn close(&mut self, w: Watch, cx: &mut Cx) {
@@ -179,16 +174,8 @@ fn unscramble(hexed: &[u8], pad: &[u8]) -> Option<String> {
 
 const PAGE: &str = include_str!("phone.html");
 
-impl Page for Phone {
-    fn title(&self) -> &str {
-        "From your phone"
-    }
-
-    fn icon(&self) -> &str {
-        "smartphone"
-    }
-
-    fn start(&mut self, cx: &mut Cx) {
+impl Phone {
+    pub fn open(&mut self, cx: &mut Cx) {
         let open = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0));
         match open.and_then(|l| l.set_nonblocking(true).map(|()| l)) {
             Ok(l) => self.listener = Some((cx.watch(l.as_raw_fd()), l)),
@@ -199,53 +186,55 @@ impl Page for Phone {
         self.end = Some(cx.after(LIFE_MS));
     }
 
-    fn stop(&mut self, cx: &mut Cx) {
+    pub fn shut(mut self, cx: &mut Cx) {
         self.hive.set_qr(None);
         cx.keep_awake(false);
-    }
-
-    fn timer(&mut self, t: Timer, cx: &mut Cx) {
-        if self.end == Some(t) {
-            cx.toast("The page has closed");
-            cx.back();
+        if let Some(t) = self.end {
+            cx.cancel(t);
+        }
+        for (w, _) in self.conns.drain() {
+            cx.unwatch(w);
+        }
+        if let Some((w, _)) = self.listener {
+            cx.unwatch(w);
         }
     }
 
-    fn ready(&mut self, w: Watch, cx: &mut Cx) {
-        if self.listener.as_ref().is_some_and(|l| l.0 == w) {
-            while let Some(Ok((s, _))) = self.listener.as_ref().map(|l| l.1.accept()) {
-                // Someone who holds connections open must not lock the phone out.
-                if self.conns.len() >= CONNS_MAX {
-                    for (w, _) in self.conns.drain() {
-                        cx.unwatch(w);
-                    }
-                }
-                if sys::set_nonblocking(s.as_raw_fd()).is_ok() {
-                    self.conns.insert(cx.watch(s.as_raw_fd()), (s, Vec::new()));
+    /// Whether its time is up.
+    pub fn over(&self, t: Timer) -> bool {
+        self.end == Some(t)
+    }
+
+    /// The token, once the phone has sent it.
+    pub fn ready(&mut self, w: Watch, cx: &mut Cx) -> Option<String> {
+        if self.listener.as_ref().is_none_or(|l| l.0 != w) {
+            return self.read(w, cx);
+        }
+        while let Some(Ok((s, _))) = self.listener.as_ref().map(|l| l.1.accept()) {
+            // Someone who holds connections open must not lock the phone out.
+            if self.conns.len() >= CONNS_MAX {
+                for (w, _) in self.conns.drain() {
+                    cx.unwatch(w);
                 }
             }
-        } else {
-            self.read(w, cx);
+            if sys::set_nonblocking(s.as_raw_fd()).is_ok() {
+                self.conns.insert(cx.watch(s.as_raw_fd()), (s, Vec::new()));
+            }
         }
+        None
     }
 
-    fn draw(&self, ui: &mut Ui) {
+    pub fn draw(&self, ui: &mut Ui) {
         match self.link() {
             Some(link) => super::qr(
                 ui,
                 &link,
                 &[
-                    ("1. Scan it", "On this Wi-Fi"),
-                    ("2. Paste there", "Sent scrambled"),
+                    ("1. Make a bot", "@BotFather"),
+                    ("2. Scan", "paste its token"),
                 ],
             ),
-            None => ui.notice(
-                "wifi-off",
-                Some(Tone::Warning),
-                "No network",
-                "Join your phone's Wi-Fi first",
-                &[],
-            ),
+            None => ui.message("wifi-off", "Join Wi-Fi first"),
         }
     }
 }

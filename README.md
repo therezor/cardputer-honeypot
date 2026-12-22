@@ -31,10 +31,10 @@ Use it only on a network you own or may test.
 - **A router impostor:** another device that claims your router's address.
 
 A look alone is only logged. A login try, a scan or a known attack alerts
-you. **Trust this device** silences one you know, such as your own scanner.
+you. **Trust** silences one you know, such as your own scanner.
 
 <div align="center">
-<img src="store/attacker.png" width="300" alt="An attacker's summary">&nbsp;
+<img src="store/attacker.png" width="300" alt="Everything one device did">&nbsp;
 <img src="store/log.png" width="300" alt="The log of attacks">
 </div>
 
@@ -64,16 +64,18 @@ ssh -t <user>@<device> sudo apt install ./cardputer-honeypot_*_arm64.deb
 Open Honeypot and press **Enter** to start. It keeps watching behind other
 apps and in the dark. Closing it stops it.
 
-The dashboard counts devices, suspects, logins and scans, with the last 24
-hours below. **Log** lists every device that came by. Open one for what it
-did, event by event. **Export** saves the log as a file or sends it to your
-Telegram.
+The dashboard counts suspects, logins and scans, with the last 24 hours
+below. **Log** lists every device that came by. Open one for its events, and
+an event for its details: the time, the service, the sender's address and
+port, what was typed, the web request with its headers, how long it stayed
+and the bytes each way. **Info** says who the device is. **Export** saves it
+all as a text file. With a bot, **Send** sends it to your Telegram.
 
 ## Telegram
 
 1. Send `/newbot` to [@BotFather](https://t.me/BotFather) and copy the token.
-2. In **Settings**, **Telegram alerts**, press **Phone**, scan the QR code
-   and paste the token on the page that opens. Or press **Type**.
+2. In **Settings**, **Telegram**, scan the QR code and paste the token on
+   the page that opens. Or press **Type**.
 3. Scan the second code and press **Start** in your bot.
 
 The page works once, on your own Wi-Fi, and scrambles the token with a key
@@ -82,9 +84,9 @@ leave out the passwords that were tried.
 
 ## Your own SSH
 
-Your SSH works as normal, and then there is no SSH decoy. With **Replace SSH
-with a decoy** in the app's settings, it stops while the honeypot runs and
-comes back when you stop or close it. Gh0st OS asks for your password. If
+Your SSH works as normal, and then there is no SSH decoy. With **Fake
+SSH** in the app's settings, it stops while the honeypot runs and comes back
+when you stop or close it. Gh0st OS asks for your password. If
 the app crashes, turn SSH on in Settings or restart the device.
 
 ## Limits

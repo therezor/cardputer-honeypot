@@ -287,12 +287,14 @@ impl Ports {
     fn scan(&mut self, ip: IpAddr) -> Found {
         self.fresh.clear();
         let all: BTreeSet<u16> = self.seen.keys().copied().collect();
+        let first = self.seen.values().min().copied().unwrap_or(self.last);
         self.found(
             ip,
             What::Scan {
                 count: all.len() as u32,
                 ports: all.into_iter().take(PORTS_SHOWN).collect(),
                 tool: self.tool.map(Into::into),
+                seconds: self.news.saturating_sub(first) as u32,
             },
         )
     }
@@ -301,6 +303,7 @@ impl Ports {
 impl Asked {
     fn sweep(&mut self, mac: Mac) -> Found {
         self.told = self.seen.len();
+        let all: BTreeSet<Ipv4Addr> = self.seen.keys().copied().collect();
         Found {
             source: Source {
                 mac: Some(mac),
@@ -308,6 +311,11 @@ impl Asked {
             },
             what: What::Sweep {
                 addresses: self.told as u32,
+                list: all
+                    .iter()
+                    .take(PORTS_SHOWN)
+                    .map(Ipv4Addr::to_string)
+                    .collect(),
             },
             system: None,
         }
@@ -459,9 +467,12 @@ mod tests {
             .filter_map(|i| d.arp(5, &ask(A, [192, 168, 1, 10], [192, 168, 1, i])))
             .collect();
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].what, What::Sweep { addresses: 20 });
+        assert!(matches!(&found[0].what, What::Sweep { addresses: 20, list } if list.len() == 20));
         // 40 asked for, less the router and itself.
-        assert_eq!(d.tick(16)[0].what, What::Sweep { addresses: 38 });
+        assert!(matches!(
+            d.tick(16)[0].what,
+            What::Sweep { addresses: 38, .. }
+        ));
     }
 
     #[test]

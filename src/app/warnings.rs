@@ -6,59 +6,41 @@ use crate::words;
 
 pub struct Warning {
     pub title: String,
-    pub note: &'static str,
     pub more: &'static str,
 }
 
 fn warning(p: &Problem) -> Option<Warning> {
-    let w = |title: &str, note, more| {
+    let w = |title: &str, more| {
         Some(Warning {
             title: title.into(),
-            note,
             more,
         })
     };
     match p {
-        // The user's own choice, and Settings says so.
+        // The user's own choice.
         Problem::SshIsReal => None,
         Problem::NoHelper => w(
             "Scans go unseen",
-            "Some decoys are closed too",
-            "The app's helper isn't running. Restart the device, or install Honeypot again.",
+            "Restart the device, or install Honeypot again.",
         ),
-        Problem::NoNetwork => w(
-            "No network",
-            "Join Wi-Fi to watch it",
-            "Join one in Settings. If you have, turn on Network in Settings, Apps, Honeypot.",
-        ),
+        Problem::NoNetwork => w("No network", "Join Wi-Fi in the device's Settings."),
         Problem::Taken(kinds) => {
             let ports: Vec<u16> = kinds.iter().map(|k| k.port()).collect();
             Some(Warning {
-                title: format!("No decoy for {}", words::services(&ports)),
-                note: "Another program has the port",
-                more: "Another program on this device already answers there. The other decoys work.",
+                title: format!("No fake {}", words::services(&ports)),
+                more: "Another program has its port. The rest works.",
             })
         }
         Problem::SshStayed => w(
             "Your SSH is still on",
-            "So there is no SSH decoy",
-            "It didn't stop. Start again, and give your password when asked.",
+            "Start again and give your password.",
         ),
         Problem::SshStillOff => w(
             "Your SSH is still off",
-            "Turn it on in the OS Settings",
-            "Turn SSH on in the device's Settings, or restart the device.",
+            "Turn it on in the device's Settings.",
         ),
-        Problem::NameTaken => w(
-            "The bait name is taken",
-            "Another device here has it",
-            "The decoys still use it, but the network won't list it. Pick another name.",
-        ),
-        Problem::Telegram(why) => w(
-            "Telegram stopped",
-            why,
-            "Connect the bot again under Telegram alerts.",
-        ),
+        Problem::NameTaken => w("The name is taken", "Another device has it. Pick another."),
+        Problem::Telegram(why) => w("Telegram stopped", why),
     }
 }
 
@@ -69,8 +51,7 @@ impl Shared {
         if self.0.wifi_sleeps.get() && e.state == State::On {
             v.push(Warning {
                 title: "Wi-Fi sleeps in the dark".into(),
-                note: "Nothing is watched then",
-                more: "The device's Settings turn it off in the dark. Set that to Never to keep watching.",
+                more: "Keep it on in the device's Settings.",
             });
         }
         v

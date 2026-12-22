@@ -145,7 +145,7 @@ impl Page for Home {
     }
 
     fn about(&self) -> &str {
-        "Honeypot poses as weak devices on your network. Nobody at home has a reason to log in to them, so whoever does is worth a look. It keeps watching behind other apps and in the dark. Closing it stops it."
+        "It poses as weak devices on your network. Whoever tries to log in is a suspect. It keeps watching behind other apps."
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -201,25 +201,15 @@ impl Page for Home {
     }
 
     fn commands(&self, c: &mut Commands) {
-        let off = self.hive.engine().state == State::Off;
-        c.add(if off {
-            Command::action(POWER, "Start watching")
-                .keys("w")
-                .chip(5, "play", "Start")
+        // Always on 5: a button that moves gets pressed by mistake.
+        c.add(if self.hive.engine().state == State::Off {
+            Command::action(POWER, "Start").chip(5, "play", "Start")
         } else {
-            Command::action(POWER, "Stop watching")
-                .keys("w")
-                .chip(5, "square", "Stop")
+            Command::action(POWER, "Stop").chip(5, "square", "Stop")
         });
-        c.add(
-            Command::action(LOG, "Log of attacks")
-                .keys("l")
-                .chip(6, "list", "Log")
-                .opens(),
-        );
+        c.add(Command::action(LOG, "Log").chip(6, "list", "Log").opens());
         c.add(
             Command::action(SETTINGS, "Settings")
-                .keys("s")
                 .chip(7, "settings", "Settings")
                 .opens(),
         );
@@ -234,18 +224,17 @@ impl Page for Home {
         }
     }
 
-    /// Enter starts it. Once it watches, Enter shows what it saw.
     fn key(&mut self, key: Key, cx: &mut Cx) {
-        if key == Key::Enter {
-            let off = self.hive.engine().state == State::Off;
-            self.command(if off { POWER } else { LOG }, Step::Run, cx);
+        let off = self.hive.engine().state == State::Off;
+        if key == Key::Enter && off {
+            self.power(cx);
         }
     }
 
     fn pointer(&mut self, e: &Pointer, cx: &mut Cx) -> bool {
-        let hit = e.kind == PointerKind::Press && e.target == Some(Target::Raw(LOG));
+        let hit = e.kind == PointerKind::Press && e.target == Some(Target::Raw(POWER));
         if hit {
-            self.command(LOG, Step::Run, cx);
+            self.power(cx);
         }
         hit
     }
@@ -265,7 +254,6 @@ impl Page for Home {
         };
         let suspects = e.suspicious() as u32;
         let numbers = [
-            (count(|_| 1), "Devices", t.c.fg),
             (
                 suspects,
                 "Suspects",
@@ -278,13 +266,12 @@ impl Page for Home {
                 t.c.fg,
             ),
         ];
-        let each = (w - 3 * gap) / 4;
+        let each = (w - 2 * gap) / 3;
         for (i, (n, label, ink)) in (0..).zip(numbers) {
             let r = Rect::new(tiles.x + i * (each + gap), tiles.y, each, tiles.h);
             let ink = if n == 0 { t.c.muted } else { ink };
             tile(ui, &t, r, &words::short_count(n), label, ink);
         }
-        ui.hit(tiles, Target::Raw(LOG));
 
         let left = all.bottom() - tiles.bottom() - gap;
         let graph = Rect::new(x, tiles.bottom() + gap, w, left.min(w / 6));
@@ -322,25 +309,21 @@ impl Home {
         let suspects = e.suspicious() as u32;
         let warning = self.hive.warnings().into_iter().next();
         let place = match e.net.ip {
-            Some(ip) => format!("{} on {ip}", e.setup.name),
+            Some(ip) => format!("{}  {ip}", e.setup.name),
             None => e.setup.name.clone(),
         };
         let (title, tone) = match (e.state, suspects) {
-            (State::Off, _) => ("Not watching".to_string(), None),
+            (State::Off, _) => ("Off".to_string(), None),
             (State::Starting, _) => ("Starting".into(), Some(Tone::Info)),
             (State::On, 0) => {
                 let blind = warning.is_some();
                 let tone = if blind { Tone::Warning } else { Tone::Ok };
                 ("All quiet".into(), Some(tone))
             }
-            (State::On, n) => (
-                words::count(n, "suspicious device", "suspicious devices"),
-                Some(Tone::Critical),
-            ),
+            (State::On, n) => (words::count(n, "suspect", "suspects"), Some(Tone::Critical)),
         };
-        let (line, ink) = match (e.state, warning) {
-            (State::Off, _) => ("Press Enter to start".to_string(), t.c.accent),
-            (State::On, Some(w)) => (w.title, t.c.warning),
+        let (line, ink) = match warning {
+            Some(w) if e.state == State::On => (w.title, t.c.warning),
             _ => (place, t.c.muted),
         };
         let ring = tone.map_or(t.c.muted, |tone| t.c.tone(tone));
@@ -365,14 +348,15 @@ impl Home {
         let base = |y: i32, h: i32, cap: i32| y + (h + cap) / 2;
         t.f.title
             .draw_elided(c, tx, base(r.y, half, t.f.title.cap()), &title, tw, t.c.fg);
-        t.f.small.draw_elided(
-            c,
-            tx,
-            base(r.y + half, half, t.f.small.cap()),
-            &line,
-            tw,
-            ink,
-        );
+        let base = base(r.y + half, half, t.f.small.cap());
+        if e.state == State::Off {
+            let pill = r.y + half + (half - t.m.pill_h) / 2;
+            let x = ui.pills(tx, pill, "Enter") + t.m.gap;
+            let end = t.f.small.draw(ui.canvas(), x, base, "start", t.c.fg);
+            let row = Rect::new(tx, r.y + half, end.max(x) - tx, half);
+            return ui.hit(row, Target::Raw(POWER));
+        }
+        t.f.small.draw_elided(c, tx, base, &line, tw, ink);
     }
 }
 

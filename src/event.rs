@@ -39,10 +39,15 @@ pub enum What {
     /// A web request that only looks.
     Request {
         line: String,
+        /// The headers after it, and the body.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        more: String,
     },
     /// A web request for something only an attacker asks for.
     Attack {
         line: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        more: String,
     },
     /// Asked for ports nobody listens on, too few to be a scan.
     Probe {
@@ -53,9 +58,15 @@ pub enum What {
         ports: Vec<u16>,
         count: u32,
         tool: Option<String>,
+        /// From the first port to the last.
+        #[serde(default)]
+        seconds: u32,
     },
+    /// `list` stops at a few hundred, as a scan's ports do.
     Sweep {
         addresses: u32,
+        #[serde(default)]
+        list: Vec<String>,
     },
     Impostor {
         router: String,
@@ -66,9 +77,18 @@ pub enum What {
     Skipped {
         count: u32,
     },
-    /// Every byte a connection sent, one character a byte, U+0000 to U+00FF.
+    /// A connection's end: how long it was and every byte it sent, one
+    /// character a byte, U+0000 to U+00FF.
     Raw {
+        #[serde(default)]
         data: String,
+        #[serde(default)]
+        seconds: u32,
+        /// Bytes each way. `data` may hold fewer.
+        #[serde(default)]
+        received: u64,
+        #[serde(default)]
+        sent: u64,
     },
 }
 
@@ -105,7 +125,20 @@ impl What {
     pub fn raw(bytes: &[u8]) -> What {
         What::Raw {
             data: bytes.iter().map(|&b| char::from(b)).collect(),
+            seconds: 0,
+            received: bytes.len() as u64,
+            sent: 0,
         }
+    }
+
+    pub fn request(line: String) -> What {
+        let more = String::new();
+        What::Request { line, more }
+    }
+
+    pub fn attack(line: String) -> What {
+        let more = String::new();
+        What::Attack { line, more }
     }
 }
 
@@ -116,6 +149,9 @@ pub struct Event {
     /// The port it came in on, 0 for none.
     #[serde(default)]
     pub port: u16,
+    /// Its address and port, for what came in on a connection.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub from: String,
     #[serde(flatten)]
     pub what: What,
 }
@@ -139,16 +175,31 @@ mod tests {
                 ports: vec![22, 80],
                 count: 2,
                 tool: None,
+                seconds: 3,
             },
         ] {
             let e = Event {
                 at: 5,
                 port: 22,
+                from: "192.168.1.37:50412".into(),
                 what,
             };
             let s = serde_json::to_string(&e).unwrap();
             assert!(!s.contains('\n'));
             assert_eq!(serde_json::from_str::<Event>(&s).unwrap(), e);
+        }
+    }
+
+    /// Lines an older version wrote.
+    #[test]
+    fn an_old_log_still_reads() {
+        for old in [
+            r#"{"at":5,"port":80,"kind":"raw","data":"GET"}"#,
+            r#"{"at":5,"port":80,"kind":"request","line":"GET /"}"#,
+            r#"{"at":5,"kind":"sweep","addresses":30}"#,
+            r#"{"at":5,"kind":"scan","ports":[1],"count":1,"tool":null}"#,
+        ] {
+            assert!(serde_json::from_str::<Event>(old).is_ok(), "{old}");
         }
     }
 

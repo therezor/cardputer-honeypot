@@ -3,6 +3,8 @@
 use crate::book::{Did, Person};
 use crate::decoy::Kind;
 use crate::event::{Event, What};
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 pub fn count(n: u32, one: &str, many: &str) -> String {
     match n {
@@ -123,15 +125,15 @@ pub fn short(p: &Person) -> String {
 /// What to do about it.
 pub fn advice(p: &Person) -> &'static str {
     if p.trusted {
-        "You trust this device, so it raises no alert."
+        "Trusted: no alerts"
     } else if p.outside {
-        "Your router lets the internet in. Turn off its port forwarding and UPnP."
+        "Turn off port forwarding and UPnP on your router"
     } else if p.did.impostor {
-        "Someone may be reading your traffic. Leave this network until you find the device."
+        "Leave this network until you find it"
     } else if p.suspicious() {
-        "If you don't know why, take it off the network, change its password and update it."
+        "Take it off the network, change its password, update it"
     } else {
-        "A look alone is common: phones and TVs do it. Nothing to do yet."
+        "Nothing yet"
     }
 }
 
@@ -160,17 +162,19 @@ pub fn event(e: &Event) -> (&'static str, String) {
         What::Command { line } => ("square-terminal", line.clone()),
         What::Query { text } => ("server", text.clone()),
         What::Database { name } => ("server", format!("Database {name}")),
-        What::Request { line } => ("globe", line.clone()),
-        What::Attack { line } => ("triangle-alert", line.clone()),
+        What::Request { line, .. } => ("globe", line.clone()),
+        What::Attack { line, .. } => ("triangle-alert", line.clone()),
         What::Probe { ports } => (
             "eye",
             format!("Knocked on {}", list(ports, ports.len() as u32)),
         ),
-        What::Scan { ports, count, tool } => {
+        What::Scan {
+            ports, count, tool, ..
+        } => {
             let tool = tool.as_ref().map(|t| format!(" ({t})")).unwrap_or_default();
             ("search", format!("Scanned {}{tool}", list(ports, *count)))
         }
-        What::Sweep { addresses } => (
+        What::Sweep { addresses, .. } => (
             "radar",
             format!("Searched {}", count(*addresses, "address", "addresses")),
         ),
@@ -182,11 +186,167 @@ pub fn event(e: &Event) -> (&'static str, String) {
             "rows-3",
             format!("{} not kept", count(*n, "more event", "more events")),
         ),
-        What::Raw { data } => {
-            let n = data.chars().count() as u32;
-            ("file-text", format!("{} sent", count(n, "byte", "bytes")))
+        What::Raw { seconds, .. } => ("clock", format!("Left after {}", span(*seconds))),
+    }
+}
+
+/// `12 s`, `3 min 5 s`.
+fn span(seconds: u32) -> String {
+    match (seconds / 60, seconds % 60) {
+        (0, s) => format!("{s} s"),
+        (m, 0) => format!("{m} min"),
+        (m, s) => format!("{m} min {s} s"),
+    }
+}
+
+fn joined(all: &[u16]) -> String {
+    let all: Vec<String> = all.iter().map(u16::to_string).collect();
+    all.join(", ")
+}
+
+/// What an event is, in a word or two.
+pub fn kind(e: &Event) -> &'static str {
+    match &e.what {
+        What::Visit => "Connection",
+        What::Client { .. } => "Program",
+        What::Login { .. } => "Login",
+        What::Key { .. } => "SSH key",
+        What::Command { .. } => "Command",
+        What::Query { .. } => "Query",
+        What::Database { .. } => "Database",
+        What::Request { .. } => "Request",
+        What::Attack { .. } => "Attack",
+        What::Probe { .. } => "Knock",
+        What::Scan { .. } => "Port scan",
+        What::Sweep { .. } => "Address scan",
+        What::Impostor { .. } => "Fake router",
+        What::Skipped { .. } => "Not kept",
+        What::Raw { .. } => "Disconnect",
+    }
+}
+
+type Facts = Vec<(&'static str, String)>;
+
+/// All an event holds, label by label.
+pub fn details(e: &Event) -> Facts {
+    let mut v: Facts = Vec::new();
+    if e.port != 0 {
+        let on = match services(&[e.port]) {
+            s if s.starts_with("port") => s,
+            s => format!("{s}, port {}", e.port),
+        };
+        v.push(("Service", on));
+    }
+    if !e.from.is_empty() {
+        v.push(("From", e.from.clone()));
+    }
+    let more = |v: &mut Facts, more: &String| {
+        if !more.is_empty() {
+            v.push(("Data", more.clone()));
+        }
+    };
+    match &e.what {
+        What::Visit => {}
+        What::Client { name } => v.push(("Name", name.clone())),
+        What::Login {
+            user,
+            password,
+            scrambled,
+            inside,
+        } => {
+            v.push(("User", user.clone()));
+            v.extend(password.clone().map(|p| ("Password", p)));
+            v.extend(scrambled.clone().map(|s| ("Scrambled", s)));
+            v.push(("Result", if *inside { "Let in" } else { "Refused" }.into()));
+        }
+        What::Key { user } => v.push(("User", user.clone())),
+        What::Command { line } => v.push(("Command", line.clone())),
+        What::Query { text } => v.push(("Query", text.clone())),
+        What::Database { name } => v.push(("Name", name.clone())),
+        What::Request { line, more: m } | What::Attack { line, more: m } => {
+            v.push(("Request", line.clone()));
+            more(&mut v, m);
+        }
+        What::Probe { ports } => v.push(("Ports", joined(ports))),
+        What::Scan {
+            ports,
+            count,
+            tool,
+            seconds,
+        } => {
+            v.push(("Count", count.to_string()));
+            v.push(("Took", span(*seconds)));
+            v.extend(tool.clone().map(|t| ("Tool", t)));
+            v.push(("Ports", joined(ports)));
+        }
+        What::Sweep { addresses, list } => {
+            v.push(("Count", addresses.to_string()));
+            v.push(("Asked for", list.join(", ")));
+        }
+        What::Impostor { router, was, now } => {
+            v.push(("Router", router.clone()));
+            v.push(("Was", was.clone()));
+            v.push(("Now", now.clone()));
+        }
+        What::Skipped { count: n } => v.push(("Count", n.to_string())),
+        What::Raw {
+            data,
+            seconds,
+            received,
+            sent,
+        } => {
+            v.push(("Stayed", span(*seconds)));
+            v.push(("Received", count(*received as u32, "byte", "bytes")));
+            v.push(("Answered", count(*sent as u32, "byte", "bytes")));
+            more(&mut v, &printable(data));
         }
     }
+    v.retain(|(_, value)| !value.is_empty());
+    v
+}
+
+/// Bytes as text where they are text, `\xff` where they aren't.
+fn printable(data: &str) -> String {
+    let mut out = String::new();
+    for c in data.chars() {
+        match c {
+            '\r' => {}
+            '\n' | ' '..='~' => out.push(c),
+            c => out.push_str(&format!("\\x{:02x}", c as u32)),
+        }
+    }
+    out.trim_end().into()
+}
+
+/// All that is known of a person.
+pub fn facts(p: &Person, time: impl Fn(u64) -> String) -> Facts {
+    let text = |v: &Option<String>| v.clone().unwrap_or_default();
+    let number = |n: u32| match n {
+        0 => String::new(),
+        n => thousands(n),
+    };
+    let d = &p.did;
+    let mut v = vec![
+        ("To do", advice(p).to_string()),
+        ("Address", p.ip.clone()),
+        ("Name", text(&p.net_name)),
+        ("Maker", text(&p.maker)),
+        ("Hardware", text(&p.mac)),
+        ("System", text(&p.system)),
+        ("First seen", time(p.first)),
+        ("Last seen", time(p.last)),
+        ("Services", all_services(&p.ports)),
+        ("Logins", number(d.logins)),
+        ("Got in", if d.inside { "Yes" } else { "" }.into()),
+        ("SSH keys", number(d.keys)),
+        ("Commands", number(d.commands)),
+        ("Queries", number(d.queries)),
+        ("Attacks", number(d.attacks)),
+        ("Ports", number(d.scanned)),
+        ("Addresses", number(d.swept)),
+    ];
+    v.retain(|(_, value)| !value.is_empty());
+    v
 }
 
 fn list(ports: &[u16], n: u32) -> String {
@@ -250,73 +410,54 @@ pub fn alert(p: &Person) -> String {
     s
 }
 
-/// Everything about a person as a text file.
+/// The logins tried, the most tried first.
+fn tried(timeline: &[Event]) -> Vec<(u32, String)> {
+    let mut all: BTreeMap<String, u32> = BTreeMap::new();
+    for e in timeline {
+        if let What::Login { user, password, .. } = &e.what {
+            let with = password.as_deref().unwrap_or("(scrambled)");
+            let on = services(&[e.port]);
+            *all.entry(format!("{user} / {with}  ({on})")).or_default() += 1;
+        }
+    }
+    let mut all: Vec<(u32, String)> = all.into_iter().map(|(s, n)| (n, s)).collect();
+    all.sort_by_key(|(n, _)| Reverse(*n));
+    all
+}
+
+/// Everything about one person, for a file.
 pub fn report(p: &Person, timeline: &[Event], time: impl Fn(u64) -> String) -> String {
-    let mut s = format!(
-        "{}\n{}\n\n",
-        headline(p),
-        "=".repeat(headline(p).chars().count())
-    );
-    let mut row = |k: &str, v: Option<&str>| {
-        if let Some(v) = v.filter(|v| !v.is_empty()) {
-            s.push_str(&format!("{k:<18}{v}\n"));
+    let title = headline(p);
+    let mut s = format!("{title}\n{}\n\n", "=".repeat(title.chars().count()));
+    let row = |s: &mut String, indent: &str, k: &str, v: &str| {
+        let mut lines = v.lines();
+        let first = lines.next().unwrap_or_default();
+        s.push_str(&format!("{indent}{k:<12}{first}\n"));
+        for l in lines {
+            s.push_str(&format!("{indent}{:<12}{l}\n", ""));
         }
     };
-    row("Your name", p.name.as_deref());
-    row("Address", Some(&p.ip));
-    row("Hardware address", p.mac.as_deref());
-    row("Maker", p.maker.as_deref());
-    row("Network name", p.net_name.as_deref());
-    row("System", p.system.as_deref());
-    row("First seen", Some(&time(p.first)));
-    row("Last seen", Some(&time(p.last)));
-    row("Trusted", p.trusted.then_some("yes"));
-    s.push('\n');
-    for d in deeds(p) {
-        s.push_str(&format!("- {d}\n"));
+    if let Some(name) = &p.name {
+        row(&mut s, "", "Your name", name);
+    }
+    for (k, v) in facts(p, &time) {
+        row(&mut s, "", k, &v);
+    }
+    let tried = tried(timeline);
+    if !tried.is_empty() {
+        s.push_str("\nLogins tried\n------------\n");
+        for (n, login) in tried {
+            s.push_str(&format!("{n:>5} x {login}\n"));
+        }
     }
     s.push_str("\nTimeline\n--------\n");
     for e in timeline {
-        let on = if e.port == 0 {
-            String::new()
-        } else {
-            services(&[e.port])
-        };
-        s.push_str(&format!("{}  {on:<15} {}\n", time(e.at), full(e)));
+        s.push_str(&format!("{}  {}\n", time(e.at), kind(e)));
+        for (k, v) in details(e) {
+            row(&mut s, "    ", k, &v);
+        }
     }
     s
-}
-
-/// An event with nothing left out, for the report.
-fn full(e: &Event) -> String {
-    match &e.what {
-        What::Login {
-            user,
-            password,
-            scrambled,
-            inside,
-        } => {
-            let mut s = format!("login user={user:?}");
-            if let Some(p) = password {
-                s.push_str(&format!(" password={p:?}"));
-            }
-            if let Some(h) = scrambled {
-                s.push_str(&format!(" scrambled={h}"));
-            }
-            s.push_str(if *inside { " let in" } else { " refused" });
-            s
-        }
-        What::Scan { ports, .. } | What::Probe { ports } => {
-            let all: Vec<String> = ports.iter().map(u16::to_string).collect();
-            format!("{}: {}", event(e).1, all.join(" "))
-        }
-        What::Impostor { was, .. } => format!("{}, which was {was}", event(e).1),
-        What::Raw { data } => {
-            let bytes: Vec<u8> = data.chars().map(|c| c as u32 as u8).collect();
-            format!("raw \"{}\"", bytes.escape_ascii())
-        }
-        _ => event(e).1,
-    }
 }
 
 #[cfg(test)]
@@ -346,7 +487,7 @@ mod tests {
             alert(&person()),
             "camera (192.168.1.37) is guessing passwords\n\n\
              • Tried 1,200 logins\n• Scanned 40 ports\n• On SSH, MySQL and 2 more\n\n\
-             If you don't know why, take it off the network, change its password and update it."
+             Take it off the network, change its password, update it"
         );
         let mut p = person();
         p.outside = true;
@@ -374,6 +515,7 @@ mod tests {
         let e = Event {
             at: 5,
             port: 22,
+            from: "192.168.1.37:50412".into(),
             what: What::Login {
                 user: "root".into(),
                 password: Some("s3cret\"".into()),
@@ -384,14 +526,19 @@ mod tests {
         let raw = Event {
             at: 6,
             port: 23,
+            from: String::new(),
             what: What::raw(&[0xff, b'a', 10]),
         };
         let r = report(&person(), &[e, raw], |t| format!("t{t}"));
-        assert!(
-            r.contains("t5  SSH             login user=\"root\" password=\"s3cret\\\"\" refused"),
-            "{r}"
-        );
-        assert!(r.contains("raw \"\\xffa\\n\""), "{r}");
+        for part in [
+            "t5  Login\n    Service     SSH, port 22\n    From        192.168.1.37:50412\n",
+            "    User        root\n    Password    s3cret\"\n    Result      Refused\n",
+            "    1 x root / s3cret\"  (SSH)\n",
+            "t6  Disconnect\n    Service     Telnet, port 23\n",
+            "    Data        \\xffa\n",
+        ] {
+            assert!(r.contains(part), "{part}\n---\n{r}");
+        }
         assert!(!alert(&person()).contains("s3cret"));
     }
 

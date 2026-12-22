@@ -5,21 +5,26 @@ use super::export::Export;
 use super::{Shared, Wish};
 use crate::book::Person;
 use crate::{when, words};
+use gh0st_app::Pick;
 use gh0st_app::prelude::*;
+use std::path::PathBuf;
 
 const EXPORT: u32 = 1;
-const CLEAR: u32 = 2;
+const SEND: u32 = 2;
+const CLEAR: u32 = 3;
 
 const ASK_CLEAR: u32 = 1;
 
 pub struct Log {
     hive: Shared,
     list: List,
+    export: Export,
 }
 
 impl Log {
     pub fn new(hive: Shared) -> Log {
         Log {
+            export: Export::new(hive.clone()),
             hive,
             list: List::new(),
         }
@@ -53,39 +58,60 @@ impl Page for Log {
     }
 
     fn commands(&self, c: &mut Commands) {
-        let any = !self.empty();
+        if self.empty() {
+            return;
+        }
+        let bot = self.hive.engine().account.is_some();
         c.add(
-            Command::action(EXPORT, "Export the log")
-                .keys("e")
-                .chip(6, "download", "Export")
-                .enabled(any)
+            Command::action(EXPORT, "Export to a file")
+                .chip(if bot { 5 } else { 6 }, "download", "Export")
                 .opens(),
         );
-        c.add(Command::action(CLEAR, "Clear the log").enabled(any).opens());
+        if bot {
+            c.add(
+                Command::action(SEND, "Send to Telegram")
+                    .chip(7, "smartphone", "Send")
+                    .opens(),
+            );
+        }
+        c.add(Command::action(CLEAR, "Clear").opens());
     }
 
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
         match id {
-            EXPORT => cx.push(Export::new(self.hive.clone(), None)),
+            EXPORT => self.export.save(cx),
+            SEND => self.export.send(cx),
             CLEAR => cx.ask(
                 ASK_CLEAR,
-                Dialog::confirm(
-                    "Clear the log?",
-                    "Every device and what it did. Your names for them go too.",
-                )
-                .danger()
-                .hold()
-                .yes("clear"),
+                Dialog::confirm("Clear the whole log?", "")
+                    .danger()
+                    .hold()
+                    .yes("clear"),
             ),
             _ => {}
         }
     }
 
     fn answer(&mut self, id: u32, a: Answer, cx: &mut Cx) {
+        if self.export.answer(id, &a, cx) {
+            return;
+        }
         if let (ASK_CLEAR, Answer::Yes(_)) = (id, a) {
             self.hive.wish(Wish::Clear);
             cx.toast("Cleared");
         }
+    }
+
+    fn picked(&mut self, pick: Pick, paths: Option<Vec<PathBuf>>, cx: &mut Cx) {
+        self.export.picked(pick, paths, cx);
+    }
+
+    fn job(&mut self, job: Job, e: JobEvent, cx: &mut Cx) {
+        self.export.job(job, e, cx);
+    }
+
+    fn stop(&mut self, _: &mut Cx) {
+        self.export.stop();
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
@@ -105,7 +131,7 @@ impl Page for Log {
         let e = self.hive.engine();
         let people = e.book.by_interest();
         if people.is_empty() {
-            return ui.message("list", "Nobody touched a decoy yet");
+            return ui.message("list", "Nobody yet");
         }
         let text: Vec<_> = people
             .iter()

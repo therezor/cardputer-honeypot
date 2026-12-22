@@ -43,16 +43,6 @@ impl Disguise {
         }
     }
 
-    pub fn about(self) -> &'static str {
-        match self {
-            Disguise::HomeServer => "Files, backups, web login",
-            Disguise::Database => "SQL and other databases",
-            Disguise::Router => "What botnets look for",
-            Disguise::Everything => "All 17. Looks less real",
-            Disguise::Custom => "Pick your own decoys",
-        }
-    }
-
     fn key(self) -> &'static str {
         match self {
             Disguise::HomeServer => "home_server",

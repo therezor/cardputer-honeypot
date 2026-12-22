@@ -1,4 +1,4 @@
-//! Reports as a file or to Telegram, for one device or all of them.
+//! The whole log as a file, or to Telegram.
 
 use super::Shared;
 use crate::telegram::{self, Reply};
@@ -11,40 +11,48 @@ use std::path::{Path, PathBuf};
 /// The most events a report holds of one device.
 const EVENTS_MAX: usize = 20_000;
 
+/// The dialog's id, clear of the page's own.
+const ASK_SEND: u32 = 100;
+
 pub struct Export {
     hive: Shared,
-    list: List,
-    /// One device's key, or everyone.
-    who: Option<String>,
     saving: Option<Pick>,
     sending: Option<(Job, String)>,
 }
 
 impl Export {
-    pub fn new(hive: Shared, who: Option<String>) -> Export {
+    pub fn new(hive: Shared) -> Export {
         Export {
             hive,
-            list: List::new(),
-            who,
             saving: None,
             sending: None,
         }
     }
 
-    fn save(&mut self, cx: &mut Cx) {
-        let name = self.who.as_deref().unwrap_or("log");
-        let spec = PickSpec::save(&format!("honeypot-{name}.txt"));
+    pub fn save(&mut self, cx: &mut Cx) {
+        let spec = PickSpec::save("honeypot-log.txt");
         self.saving = Some(cx.pick(spec.filter("Text", &["text/plain"])));
+    }
+
+    pub fn send(&self, cx: &mut Cx) {
+        let d = Dialog::confirm("Send to Telegram?", "It has the passwords they tried.");
+        cx.ask(ASK_SEND, d.yes("send"));
+    }
+
+    /// True when the answer was to its dialog.
+    pub fn answer(&mut self, id: u32, a: &Answer, cx: &mut Cx) -> bool {
+        if id == ASK_SEND && matches!(a, Answer::Yes(_)) && self.sending.is_none() {
+            self.upload(cx);
+        }
+        id == ASK_SEND
     }
 
     fn write(&self, path: &Path) -> std::io::Result<()> {
         let e = self.hive.engine();
         let mut out = BufWriter::new(std::fs::File::create(path)?);
         for p in e.book.by_interest() {
-            if self.who.as_ref().is_none_or(|k| *k == p.key) {
-                let events = e.book.timeline(&p.key, EVENTS_MAX);
-                writeln!(out, "{}", words::report(p, &events, when::full))?;
-            }
+            let events = e.book.timeline(&p.key, EVENTS_MAX);
+            writeln!(out, "{}", words::report(p, &events, when::full))?;
         }
         out.flush()
     }
@@ -65,26 +73,8 @@ impl Export {
         self.sending = Some((job, String::new()));
         cx.busy("Sending the report");
     }
-}
 
-impl Page for Export {
-    fn title(&self) -> &str {
-        "Export"
-    }
-
-    fn icon(&self) -> &str {
-        "download"
-    }
-
-    fn key(&mut self, key: Key, cx: &mut Cx) {
-        match self.list.key(key) {
-            Some(Action::Open(0)) => self.save(cx),
-            Some(Action::Open(1)) if self.sending.is_none() => self.upload(cx),
-            _ => {}
-        }
-    }
-
-    fn picked(&mut self, pick: Pick, paths: Option<Vec<PathBuf>>, cx: &mut Cx) {
+    pub fn picked(&mut self, pick: Pick, paths: Option<Vec<PathBuf>>, cx: &mut Cx) {
         if self.saving != Some(pick) {
             return;
         }
@@ -93,15 +83,12 @@ impl Page for Export {
             return;
         };
         match self.write(&path) {
-            Ok(()) => {
-                cx.toast_tone(Tone::Ok, "Saved");
-                cx.back();
-            }
+            Ok(()) => cx.toast_tone(Tone::Ok, "Saved"),
             Err(e) => cx.toast_tone(Tone::Critical, &format!("Not saved: {e}")),
         }
     }
 
-    fn job(&mut self, job: Job, e: JobEvent, cx: &mut Cx) {
+    pub fn job(&mut self, job: Job, e: JobEvent, cx: &mut Cx) {
         let Some((_, out)) = self.sending.as_mut().filter(|(j, _)| *j == job) else {
             return;
         };
@@ -126,22 +113,9 @@ impl Page for Export {
     }
 
     /// The page closes: a copy with passwords must not stay behind.
-    fn stop(&mut self, _: &mut Cx) {
+    pub fn stop(&mut self) {
         if self.sending.take().is_some() {
             let _ = std::fs::remove_file(self.copy());
         }
-    }
-
-    fn draw(&self, ui: &mut Ui) {
-        ui.note("It has every password they tried. One may be real.");
-        let send = Row::link("Send to Telegram").icon("smartphone");
-        let bot = self.hive.engine().account.is_some();
-        ui.list(
-            &self.list,
-            &[
-                Row::link("Save as a file").icon("file-text"),
-                if bot { send } else { send.disabled("No bot") },
-            ],
-        );
     }
 }

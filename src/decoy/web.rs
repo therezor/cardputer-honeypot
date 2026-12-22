@@ -114,10 +114,10 @@ impl Site for Login {
         }
         let line = req.line.clone();
         if is_attack(req) {
-            io.saw(What::Attack { line });
+            io.saw(What::attack(line));
             return Response::html("<h1>404 Not Found</h1>".into()).status("404 Not Found");
         }
-        io.saw(What::Request { line });
+        io.saw(What::request(line));
         match req.path.as_str() {
             "/" | "/login" | "/index.html" | "/admin" => Response::html(page(io, false)),
             _ => Response::html("<h1>404 Not Found</h1>".into()).status("404 Not Found"),
@@ -153,7 +153,8 @@ mod tests {
         assert_eq!(
             t.seen[1],
             What::Request {
-                line: "GET /".into()
+                line: "GET /".into(),
+                more: "Host: nas\nUser-Agent: Firefox".into(),
             }
         );
         assert_eq!(t.seen[2], login("admin", "p@ss", false));
@@ -163,12 +164,7 @@ mod tests {
     fn holes_and_basic_logins_are_told_apart() {
         let (mut t, _) = Talk::new(Kind::WebAlt);
         t.say("GET /.env HTTP/1.1\r\n\r\nGET /a?f=../../etc/passwd HTTP/1.1\r\nAuthorization: Basic YWRtaW46MTIzNA==\r\nConnection: close\r\n\r\n");
-        assert_eq!(
-            t.seen[0],
-            What::Attack {
-                line: "GET /.env".into()
-            }
-        );
+        assert_eq!(t.seen[0], What::attack("GET /.env".into()));
         assert_eq!(t.seen[1], login("admin", "1234", false));
         assert!(matches!(t.seen[2], What::Attack { .. }));
         assert!(t.closed);

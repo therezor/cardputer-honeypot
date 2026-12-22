@@ -115,6 +115,7 @@ impl<S: Site> Http<S> {
             return None;
         }
         let body = self.buf[end + 4..end + 4 + length].to_vec();
+        let more = more(&self.buf[..end], &body);
         self.buf.drain(..end + 4 + length);
 
         if agent.is_some() && agent != self.agent {
@@ -133,7 +134,13 @@ impl<S: Site> Http<S> {
             method,
             body,
         };
+        let before = io.seen.len();
         let r = self.site.answer(&req, io);
+        for w in &mut io.seen[before..] {
+            if let What::Request { more: m, .. } | What::Attack { more: m, .. } = w {
+                m.clone_from(&more);
+            }
+        }
         let body = if req.method == "HEAD" { "" } else { &r.body };
         let from = format!(
             "Server: {}\r\nDate: {}\r\n",
@@ -159,6 +166,17 @@ impl<S: Site> Http<S> {
         }
         Some(())
     }
+}
+
+/// The headers after the first line, then the body, fit to show.
+fn more(head: &[u8], body: &[u8]) -> String {
+    let headers = head.split(|&b| b == b'\n').skip(1).take(64);
+    let mut lines: Vec<String> = headers.map(clean).collect();
+    if !body.is_empty() {
+        lines.push(String::new());
+        lines.push(clean(body));
+    }
+    lines.join("\n")
 }
 
 fn basic(value: &[u8]) -> Option<(String, String)> {

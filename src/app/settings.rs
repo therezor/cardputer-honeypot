@@ -5,7 +5,6 @@ use super::telegram::Alerts;
 use super::warnings::Warning;
 use super::{Shared, Wish};
 use crate::bait::{NAME_MAX, name_ok};
-use crate::engine::{Problem, State};
 use gh0st_app::prelude::*;
 
 const ASK_NAME: u32 = 1;
@@ -57,12 +56,12 @@ impl Settings {
     }
 
     fn ask_name(cx: &mut Cx, value: &str, error: Option<&str>) {
-        let d = Dialog::text("Bait name", "NAS-BACKUP")
+        let d = Dialog::text("Name on the network", "NAS-BACKUP")
             .value(value)
             .yes("save");
         let d = match error {
             Some(e) => d.error(e),
-            None => d.line("What intruders see on the network"),
+            None => d,
         };
         cx.ask(ASK_NAME, d);
     }
@@ -75,6 +74,10 @@ impl Page for Settings {
 
     fn icon(&self) -> &str {
         "settings"
+    }
+
+    fn about(&self) -> &str {
+        "Name: what the network sees. Fake SSH: your own SSH stops while Honeypot runs, and comes back after. Name in router: your router lists the name too."
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
@@ -91,11 +94,7 @@ impl Page for Settings {
             Item::Ssh if setup.replace_ssh => self.change(|s| s.replace_ssh = false),
             Item::Ssh => cx.ask(
                 ASK_SSH,
-                Dialog::confirm(
-                    "Replace your SSH?",
-                    "No new SSH login can reach this device while the honeypot runs. Yours is back after.",
-                )
-                .yes("replace"),
+                Dialog::confirm("Fake SSH?", "Yours is off while Honeypot runs.").yes("turn on"),
             ),
             Item::Router => self.change(|s| s.tell_router = !s.tell_router),
             _ if !open => {}
@@ -131,31 +130,19 @@ impl Page for Settings {
 
     fn draw(&self, ui: &mut Ui) {
         let e = self.hive.engine();
-        let ssh = match (e.setup.replace_ssh, e.state) {
-            (true, State::Off) => "Stops when you press Start",
-            (true, _) => "Yours is back when it stops",
-            _ if e.problems().contains(&Problem::SshIsReal) => "Now port 22 is your own SSH",
-            _ => "Your SSH works as normal",
-        };
         let bot = if e.account.is_some() { "On" } else { "Off" };
         let rows: Vec<Row> = self
             .items()
             .into_iter()
             .map(|item| match item {
-                Item::Warning(i) => Row::link(&self.warnings[i].title)
-                    .note(self.warnings[i].note)
-                    .icon("triangle-alert"),
+                Item::Warning(i) => Row::link(&self.warnings[i].title).icon("triangle-alert"),
                 Item::Name => Row::link("Name").value(&e.setup.name).icon("tag"),
                 Item::Services => Row::link("Services")
                     .value(e.setup.disguise.name())
-                    .icon(e.setup.disguise.icon()),
-                Item::Telegram => Row::link("Telegram alerts").value(bot).icon("bell"),
-                Item::Ssh => Row::toggle("Replace SSH with a decoy", e.setup.replace_ssh)
-                    .icon("square-terminal")
-                    .note(ssh),
-                Item::Router => Row::toggle("Tell the router the name", e.setup.tell_router)
-                    .icon("wifi")
-                    .note("Renews the address at start"),
+                    .icon("server"),
+                Item::Telegram => Row::link("Telegram").value(bot).icon("bell"),
+                Item::Ssh => Row::toggle("Fake SSH", e.setup.replace_ssh).icon("square-terminal"),
+                Item::Router => Row::toggle("Name in router", e.setup.tell_router).icon("wifi"),
             })
             .collect();
         ui.list(&self.list, &rows);
