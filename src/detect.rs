@@ -48,6 +48,8 @@ struct Ports {
     seen: HashMap<u16, u64>,
     /// Not yet in the log, and not opened as a connection either.
     fresh: BTreeSet<u16>,
+    /// When the first thing not yet told came.
+    since: u64,
     last: u64,
     scanning: bool,
     tool: Option<&'static str>,
@@ -57,6 +59,8 @@ struct Ports {
 struct Asked {
     ip: Ipv4Addr,
     seen: HashMap<Ipv4Addr, u64>,
+    /// When the first thing not yet told came.
+    since: u64,
     last: u64,
     sweeping: bool,
     told: usize,
@@ -78,6 +82,12 @@ fn make_room<K: Copy + Eq + std::hash::Hash, V>(m: &mut HashMap<K, V>, last: imp
     {
         m.remove(&k);
     }
+}
+
+/// When to say what a burst added up to: once it is quiet, or after a
+/// minute of a slow scan that never is.
+fn settled(last: u64, since: u64) -> u64 {
+    (last + QUIET).min(since + MINUTE)
 }
 
 fn within(seen: impl Iterator<Item = u64>, now: u64, span: u64) -> usize {
@@ -114,6 +124,7 @@ impl Detector {
             mac,
             seen: HashMap::new(),
             fresh: BTreeSet::new(),
+            since: now,
             last: now,
             scanning: false,
             tool: None,
@@ -126,6 +137,9 @@ impl Detector {
         if (s.seen.contains_key(&p.port) || s.seen.len() < PORTS_MAX)
             && s.seen.insert(p.port, now).is_none()
         {
+            if s.fresh.is_empty() {
+                s.since = now;
+            }
             s.fresh.insert(p.port);
         }
         if s.scanning {
@@ -164,6 +178,7 @@ impl Detector {
         let s = self.asked.entry(a.mac).or_insert_with(|| Asked {
             ip: a.ip,
             seen: HashMap::new(),
+            since: now,
             last: now,
             sweeping: false,
             told: 0,
@@ -174,7 +189,10 @@ impl Detector {
         if self.router != Some(a.target)
             && (s.seen.contains_key(&a.target) || s.seen.len() < ADDRESSES_MAX)
         {
-            s.seen.insert(a.target, now);
+            let news = s.seen.len() <= s.told;
+            if s.seen.insert(a.target, now).is_none() && news {
+                s.since = now;
+            }
         }
         if !s.sweeping && within(s.seen.values().copied(), now, MINUTE) >= SWEEP {
             s.sweeping = true;
@@ -213,10 +231,10 @@ impl Detector {
             .values()
             .filter(|s| s.sweeping && s.seen.len() > s.told);
         ports
-            .map(|s| s.last)
-            .chain(asked.map(|s| s.last))
+            .map(|s| settled(s.last, s.since))
+            .chain(asked.map(|s| settled(s.last, s.since)))
             .min()
-            .map(|last| (last + QUIET).saturating_sub(now))
+            .map(|at| at.saturating_sub(now))
     }
 
     /// What the bursts that have gone quiet added up to.
@@ -225,7 +243,7 @@ impl Detector {
         self.ports.retain(|_, s| s.last + FORGET > now);
         self.asked.retain(|_, s| s.last + FORGET > now);
         for (&ip, s) in &mut self.ports {
-            if s.fresh.is_empty() || s.last + QUIET > now {
+            if s.fresh.is_empty() || settled(s.last, s.since) > now {
                 continue;
             }
             found.push(if s.scanning {
@@ -236,7 +254,7 @@ impl Detector {
             });
         }
         for (&mac, s) in &mut self.asked {
-            if s.sweeping && s.seen.len() > s.told && s.last + QUIET <= now {
+            if s.sweeping && s.seen.len() > s.told && settled(s.last, s.since) <= now {
                 found.push(s.sweep(mac));
             }
         }
@@ -370,6 +388,22 @@ mod tests {
         let f = d.tick(112);
         assert!(matches!(&f[0].what, What::Scan { count: 999, ports, .. } if ports.len() == 200));
         assert_eq!((d.due(112), f.len()), (None, 1));
+    }
+
+    #[test]
+    fn a_scan_that_never_pauses_is_added_up_each_minute() {
+        let mut d = Detector::default();
+        let mut told = Vec::new();
+        for t in 0..150 {
+            d.probe(1000 + t, Some(A), &probe(t as u16 + 1));
+            for f in d.tick(1000 + t) {
+                if let What::Scan { count, .. } = f.what {
+                    told.push(count);
+                }
+            }
+        }
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert!(told[1] > 120, "{told:?}");
     }
 
     #[test]
