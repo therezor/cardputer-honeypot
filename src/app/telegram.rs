@@ -7,7 +7,6 @@ use gh0st_app::prelude::*;
 
 const TYPE: u32 = 1;
 const PHONE: u32 = 2;
-const SKIP: u32 = 3;
 const TEST: u32 = 4;
 
 const ASK_TOKEN: u32 = 1;
@@ -24,19 +23,13 @@ pub struct Alerts {
     hive: Shared,
     list: List,
     scroll: Scroll,
-    step: Option<String>,
     check: Option<Check>,
-    /// The phone or pairing page above may have ended with a result.
+    /// The phone page above may have ended with a token.
     result: Handoff,
 }
 
 /// What a page above hands back when it closes.
-pub type Handoff = std::rc::Rc<std::cell::RefCell<Option<Got>>>;
-
-pub enum Got {
-    Token(String),
-    Paired,
-}
+pub type Handoff = std::rc::Rc<std::cell::RefCell<Option<String>>>;
 
 impl Alerts {
     pub fn new(hive: Shared) -> Alerts {
@@ -44,26 +37,13 @@ impl Alerts {
             hive,
             list: List::new(),
             scroll: Scroll::new(),
-            step: None,
             check: None,
             result: Handoff::default(),
         }
     }
 
-    pub fn step(hive: Shared, label: &str) -> Alerts {
-        Alerts {
-            step: Some(label.into()),
-            ..Alerts::new(hive)
-        }
-    }
-
     fn connected(&self) -> bool {
         self.hive.engine().account.is_some()
-    }
-
-    /// Two chips sit on 5 and 7, and Skip takes 7 in the setup.
-    fn type_key(&self) -> u8 {
-        if self.step.is_some() { 6 } else { 7 }
     }
 
     fn check(&mut self, token: String, cx: &mut Cx) {
@@ -93,25 +73,19 @@ impl Alerts {
 
     fn take(&mut self, cx: &mut Cx) {
         let got = self.result.borrow_mut().take();
-        match got {
-            Some(Got::Token(t)) => self.check(t, cx),
-            Some(Got::Paired) if self.step.is_some() => cx.done(),
-            _ => {}
+        if let Some(t) = got {
+            self.check(t, cx);
         }
     }
 }
 
 impl Page for Alerts {
     fn title(&self) -> &str {
-        "Alerts"
+        "Telegram"
     }
 
     fn icon(&self) -> &str {
         "bell"
-    }
-
-    fn context(&self) -> Option<&str> {
-        self.step.as_deref()
     }
 
     fn about(&self) -> &str {
@@ -120,11 +94,10 @@ impl Page for Alerts {
 
     fn commands(&self, c: &mut Commands) {
         if self.connected() {
-            let key = if self.step.is_some() { 5 } else { 6 };
             c.add(
                 Command::action(TEST, "Send a test")
                     .keys("t")
-                    .chip(key, "bell", "Test"),
+                    .chip(6, "bell", "Test"),
             );
         } else {
             c.add(
@@ -136,16 +109,8 @@ impl Page for Alerts {
             c.add(
                 Command::action(TYPE, "Type the token")
                     .keys("t")
-                    .chip(self.type_key(), "keyboard", "Type")
+                    .chip(7, "keyboard", "Type")
                     .opens(),
-            );
-        }
-        if self.step.is_some() {
-            let word = if self.connected() { "Next" } else { "Skip" };
-            c.add(
-                Command::action(SKIP, word)
-                    .keys("s")
-                    .chip(7, "arrow-right", word),
             );
         }
     }
@@ -154,7 +119,6 @@ impl Page for Alerts {
         match id {
             TYPE => Alerts::ask(cx, "", None),
             PHONE => cx.push(Phone::new(self.hive.clone(), self.result.clone())),
-            SKIP => cx.done(),
             TEST => {
                 self.hive.wish(Wish::TestAlert);
                 cx.toast("Test sent. Look at Telegram");
@@ -194,12 +158,7 @@ impl Page for Alerts {
                 match Reply::read(&c.out) {
                     Reply::Ok(v) => match telegram::bot_name(&v) {
                         Some(bot) => {
-                            cx.push(Pair::new(
-                                self.hive.clone(),
-                                c.token,
-                                bot,
-                                self.result.clone(),
-                            ));
+                            cx.push(Pair::new(self.hive.clone(), c.token, bot));
                         }
                         None => bad(cx, "Telegram's answer made no sense"),
                     },
@@ -214,9 +173,6 @@ impl Page for Alerts {
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
         if !self.connected() {
-            if self.step.is_some() && key == Key::Enter {
-                return cx.push(Phone::new(self.hive.clone(), self.result.clone()));
-            }
             self.scroll.key(key);
             return;
         }
@@ -254,10 +210,7 @@ impl Page for Alerts {
         ui.heading("Alerts on your phone");
         ui.scroll_text(
             &self.scroll,
-            &format!(
-                "1. In Telegram, send /newbot to @BotFather\n2. Copy the token it gives you\n3. Press 5 to send it here from your phone, or {} to type it.",
-                self.type_key()
-            ),
+            "1. In Telegram, send /newbot to @BotFather\n2. Copy the token it gives you\n3. Press 5 to send it here from your phone, or 7 to type it.",
         );
     }
 }
@@ -273,11 +226,10 @@ struct Pair {
     job: Option<(Job, String)>,
     again: Option<Timer>,
     trouble: Option<&'static str>,
-    result: Handoff,
 }
 
 impl Pair {
-    fn new(hive: Shared, token: String, bot: String, result: Handoff) -> Pair {
+    fn new(hive: Shared, token: String, bot: String) -> Pair {
         Pair {
             hive,
             token,
@@ -287,7 +239,6 @@ impl Pair {
             job: None,
             again: None,
             trouble: None,
-            result,
         }
     }
 
@@ -361,7 +312,6 @@ impl Page for Pair {
                                 to: to.clone(),
                             })));
                             self.hive.wish(Wish::TestAlert);
-                            *self.result.borrow_mut() = Some(Got::Paired);
                             cx.toast_tone(Tone::Ok, &format!("Connected to {to}"));
                             return cx.back();
                         }

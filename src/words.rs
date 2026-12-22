@@ -23,6 +23,15 @@ fn thousands(n: u32) -> String {
     out
 }
 
+/// A number that fits a tile.
+pub fn short_count(n: u32) -> String {
+    match n {
+        0..1000 => n.to_string(),
+        1000..1_000_000 => format!("{}k", n / 1000),
+        _ => format!("{}M", n / 1_000_000),
+    }
+}
+
 /// "SSH", "SSH and MySQL", "SSH, MySQL and 3 more".
 pub fn services(ports: &[u16]) -> String {
     let names: Vec<String> = ports

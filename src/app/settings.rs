@@ -1,34 +1,70 @@
-//! The app's own switches.
+//! Everything the user sets: the name, the services, Telegram, SSH.
 
-use super::export::Export;
+use super::disguise::Disguises;
+use super::telegram::Alerts;
+use super::warnings::Warning;
 use super::{Shared, Wish};
+use crate::bait::{NAME_MAX, name_ok};
 use crate::engine::{Problem, State};
-use gh0st_app::Pick;
 use gh0st_app::prelude::*;
-use std::path::PathBuf;
 
-const ASK_SSH: u32 = 1;
-const ASK_CLEAR: u32 = 2;
+const ASK_NAME: u32 = 1;
+const ASK_SSH: u32 = 2;
+const ASK_READ: u32 = 3;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Item {
+    Warning(usize),
+    Name,
+    Services,
+    Telegram,
+    Ssh,
+    Router,
+}
 
 pub struct Settings {
     hive: Shared,
     list: List,
-    export: Export,
+    /// As the page opened: a row must not slide in under the user's Enter.
+    warnings: Vec<Warning>,
 }
 
 impl Settings {
     pub fn new(hive: Shared) -> Settings {
         Settings {
-            export: Export::new(hive.clone(), None),
+            warnings: hive.warnings(),
             hive,
             list: List::new(),
         }
     }
 
-    fn ssh(&self, on: bool) {
+    fn items(&self) -> Vec<Item> {
+        let mut v: Vec<Item> = (0..self.warnings.len()).map(Item::Warning).collect();
+        v.extend([
+            Item::Name,
+            Item::Services,
+            Item::Telegram,
+            Item::Ssh,
+            Item::Router,
+        ]);
+        v
+    }
+
+    fn change(&self, f: impl FnOnce(&mut crate::setup::Setup)) {
         let mut s = self.hive.engine().setup.clone();
-        s.replace_ssh = on;
+        f(&mut s);
         self.hive.wish(Wish::Setup(s));
+    }
+
+    fn ask_name(cx: &mut Cx, value: &str, error: Option<&str>) {
+        let d = Dialog::text("Bait name", "NAS-BACKUP")
+            .value(value)
+            .yes("save");
+        let d = match error {
+            Some(e) => d.error(e),
+            None => d.line("What intruders see on the network"),
+        };
+        cx.ask(ASK_NAME, d);
     }
 }
 
@@ -42,13 +78,18 @@ impl Page for Settings {
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
-        let Some(Action::Open(i) | Action::Change(i, _)) = self.list.key(key) else {
+        let (i, open) = match self.list.key(key) {
+            Some(Action::Open(i)) => (i, true),
+            Some(Action::Change(i, _)) => (i, false),
+            _ => return,
+        };
+        let Some(&item) = self.items().get(i) else {
             return;
         };
         let setup = self.hive.engine().setup.clone();
-        match i {
-            0 if setup.replace_ssh => self.ssh(false),
-            0 => cx.ask(
+        match item {
+            Item::Ssh if setup.replace_ssh => self.change(|s| s.replace_ssh = false),
+            Item::Ssh => cx.ask(
                 ASK_SSH,
                 Dialog::confirm(
                     "Replace your SSH?",
@@ -56,45 +97,33 @@ impl Page for Settings {
                 )
                 .yes("replace"),
             ),
-            1 => {
-                let mut s = setup;
-                s.tell_router = !s.tell_router;
-                self.hive.wish(Wish::Setup(s));
+            Item::Router => self.change(|s| s.tell_router = !s.tell_router),
+            _ if !open => {}
+            Item::Warning(i) => {
+                if let Some(w) = self.warnings.get(i) {
+                    cx.ask(ASK_READ, Dialog::confirm(&w.title, w.more).yes("ok"));
+                }
             }
-            2 => self.export.save(cx),
-            3 => self.export.send(cx),
-            4 => cx.ask(
-                ASK_CLEAR,
-                Dialog::confirm("Clear the log?", "Every device and what it did. Your names for them go too.")
-                    .danger()
-                    .hold()
-                    .yes("clear"),
-            ),
-            _ => {}
+            Item::Name => Settings::ask_name(cx, &setup.name, None),
+            Item::Services => cx.push(Disguises::new(self.hive.clone())),
+            Item::Telegram => cx.push(Alerts::new(self.hive.clone())),
         }
-    }
-
-    fn picked(&mut self, pick: Pick, paths: Option<Vec<PathBuf>>, cx: &mut Cx) {
-        self.export.picked(pick, paths, cx);
-    }
-
-    fn job(&mut self, job: Job, e: JobEvent, cx: &mut Cx) {
-        self.export.job(job, e, cx);
-    }
-
-    fn stop(&mut self, _: &mut Cx) {
-        self.export.stop();
     }
 
     fn answer(&mut self, id: u32, a: Answer, cx: &mut Cx) {
-        if self.export.answer(id, &a, cx) {
-            return;
-        }
-        match (id, a) {
-            (ASK_SSH, Answer::Yes(_)) => self.ssh(true),
-            (ASK_CLEAR, Answer::Yes(_)) => {
-                self.hive.wish(Wish::Clear);
-                cx.toast("Cleared");
+        let Answer::Yes(text) = a else { return };
+        match id {
+            ASK_SSH => self.change(|s| s.replace_ssh = true),
+            ASK_NAME => {
+                let name = text.trim().to_uppercase();
+                if name_ok(&name) {
+                    self.change(|s| s.name = name);
+                } else if name.len() > NAME_MAX {
+                    Settings::ask_name(cx, &text, Some("Too long: 15 at most"));
+                } else {
+                    let why = "Only letters, digits and hyphens";
+                    Settings::ask_name(cx, &text, Some(why));
+                }
             }
             _ => {}
         }
@@ -108,26 +137,27 @@ impl Page for Settings {
             _ if e.problems().contains(&Problem::SshIsReal) => "Now port 22 is your own SSH",
             _ => "Your SSH works as normal",
         };
-        let empty = e.book.people().is_empty();
-        let on_log = |r: Row<'static>| if empty { r.disabled("Empty") } else { r };
-        let send = Row::link("Send it to Telegram").icon("smartphone");
-        ui.list(
-            &self.list,
-            &[
-                Row::toggle("Replace SSH with a decoy", e.setup.replace_ssh)
+        let bot = if e.account.is_some() { "On" } else { "Off" };
+        let rows: Vec<Row> = self
+            .items()
+            .into_iter()
+            .map(|item| match item {
+                Item::Warning(i) => Row::link(&self.warnings[i].title)
+                    .note(self.warnings[i].note)
+                    .icon("triangle-alert"),
+                Item::Name => Row::link("Name").value(&e.setup.name).icon("tag"),
+                Item::Services => Row::link("Services")
+                    .value(e.setup.disguise.name())
+                    .icon(e.setup.disguise.icon()),
+                Item::Telegram => Row::link("Telegram alerts").value(bot).icon("bell"),
+                Item::Ssh => Row::toggle("Replace SSH with a decoy", e.setup.replace_ssh)
                     .icon("square-terminal")
                     .note(ssh),
-                Row::toggle("Tell the router the name", e.setup.tell_router)
+                Item::Router => Row::toggle("Tell the router the name", e.setup.tell_router)
                     .icon("wifi")
-                    .note("Reconnects Wi-Fi at start"),
-                on_log(Row::link("Save the whole log").icon("file-text")),
-                if e.account.is_none() {
-                    send.disabled("No bot")
-                } else {
-                    on_log(send)
-                },
-                on_log(Row::link("Clear the log").icon("trash-2").danger()),
-            ],
-        );
+                    .note("Renews the address at start"),
+            })
+            .collect();
+        ui.list(&self.list, &rows);
     }
 }

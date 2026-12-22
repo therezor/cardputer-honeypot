@@ -11,12 +11,9 @@ use std::path::{Path, PathBuf};
 /// The most events a report holds of one device.
 const EVENTS_MAX: usize = 20_000;
 
-/// Dialog ids, clear of the pages' own.
-const ASK_SAVE: u32 = 100;
-const ASK_SEND: u32 = 101;
-
 pub struct Export {
     hive: Shared,
+    list: List,
     /// One device's key, or everyone.
     who: Option<String>,
     saving: Option<Pick>,
@@ -27,27 +24,17 @@ impl Export {
     pub fn new(hive: Shared, who: Option<String>) -> Export {
         Export {
             hive,
+            list: List::new(),
             who,
             saving: None,
             sending: None,
         }
     }
 
-    fn ask(&self, id: u32, verb: &str, cx: &mut Cx) {
-        let title = match self.who {
-            Some(_) => format!("{verb} the report?"),
-            None => format!("{verb} the whole log?"),
-        };
-        let d = Dialog::confirm(&title, "It has every password they tried. One may be real.");
-        cx.ask(id, d.yes(&verb.to_lowercase()));
-    }
-
-    pub fn save(&self, cx: &mut Cx) {
-        self.ask(ASK_SAVE, "Save", cx);
-    }
-
-    pub fn send(&self, cx: &mut Cx) {
-        self.ask(ASK_SEND, "Send", cx);
+    fn save(&mut self, cx: &mut Cx) {
+        let name = self.who.as_deref().unwrap_or("log");
+        let spec = PickSpec::save(&format!("honeypot-{name}.txt"));
+        self.saving = Some(cx.pick(spec.filter("Text", &["text/plain"])));
     }
 
     fn write(&self, path: &Path) -> std::io::Result<()> {
@@ -66,36 +53,6 @@ impl Export {
         self.hive.engine().dir().join("report.txt")
     }
 
-    /// True when the answer was to one of its dialogs.
-    pub fn answer(&mut self, id: u32, a: &Answer, cx: &mut Cx) -> bool {
-        let yes = matches!(a, Answer::Yes(_));
-        match id {
-            ASK_SAVE if yes => {
-                let name = self.who.as_deref().unwrap_or("log");
-                let spec = PickSpec::save(&format!("honeypot-{name}.txt"));
-                self.saving = Some(cx.pick(spec.filter("Text", &["text/plain"])));
-            }
-            ASK_SEND if yes => self.upload(cx),
-            ASK_SAVE | ASK_SEND => {}
-            _ => return false,
-        }
-        true
-    }
-
-    pub fn picked(&mut self, pick: Pick, paths: Option<Vec<PathBuf>>, cx: &mut Cx) {
-        if self.saving != Some(pick) {
-            return;
-        }
-        self.saving = None;
-        let Some(path) = paths.and_then(|p| p.into_iter().next()) else {
-            return;
-        };
-        match self.write(&path) {
-            Ok(()) => cx.toast_tone(Tone::Ok, "Saved"),
-            Err(e) => cx.toast_tone(Tone::Critical, &format!("Not saved: {e}")),
-        }
-    }
-
     fn upload(&mut self, cx: &mut Cx) {
         let path = self.copy();
         if let Err(e) = self.write(&path) {
@@ -108,8 +65,43 @@ impl Export {
         self.sending = Some((job, String::new()));
         cx.busy("Sending the report");
     }
+}
 
-    pub fn job(&mut self, job: Job, e: JobEvent, cx: &mut Cx) {
+impl Page for Export {
+    fn title(&self) -> &str {
+        "Export"
+    }
+
+    fn icon(&self) -> &str {
+        "download"
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        match self.list.key(key) {
+            Some(Action::Open(0)) => self.save(cx),
+            Some(Action::Open(1)) if self.sending.is_none() => self.upload(cx),
+            _ => {}
+        }
+    }
+
+    fn picked(&mut self, pick: Pick, paths: Option<Vec<PathBuf>>, cx: &mut Cx) {
+        if self.saving != Some(pick) {
+            return;
+        }
+        self.saving = None;
+        let Some(path) = paths.and_then(|p| p.into_iter().next()) else {
+            return;
+        };
+        match self.write(&path) {
+            Ok(()) => {
+                cx.toast_tone(Tone::Ok, "Saved");
+                cx.back();
+            }
+            Err(e) => cx.toast_tone(Tone::Critical, &format!("Not saved: {e}")),
+        }
+    }
+
+    fn job(&mut self, job: Job, e: JobEvent, cx: &mut Cx) {
         let Some((_, out)) = self.sending.as_mut().filter(|(j, _)| *j == job) else {
             return;
         };
@@ -134,9 +126,22 @@ impl Export {
     }
 
     /// The page closes: a copy with passwords must not stay behind.
-    pub fn stop(&mut self) {
+    fn stop(&mut self, _: &mut Cx) {
         if self.sending.take().is_some() {
             let _ = std::fs::remove_file(self.copy());
         }
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        ui.note("It has every password they tried. One may be real.");
+        let send = Row::link("Send to Telegram").icon("smartphone");
+        let bot = self.hive.engine().account.is_some();
+        ui.list(
+            &self.list,
+            &[
+                Row::link("Save as a file").icon("file-text"),
+                if bot { send } else { send.disabled("No bot") },
+            ],
+        );
     }
 }

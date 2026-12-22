@@ -10,7 +10,7 @@
 ![Platform](https://img.shields.io/badge/CardputerZero-Gh0st%20OS-1f2430)
 ![SDK](https://img.shields.io/badge/SDK-v1-1f2430)
 
-<img src="store/home.png" width="480" alt="Home: one suspicious device">
+<img src="store/home.png" width="480" alt="The dashboard: one suspicious device">
 
 </div>
 
@@ -35,16 +35,16 @@ you. **Trust this device** silences one you know, such as your own scanner.
 
 <div align="center">
 <img src="store/attacker.png" width="300" alt="An attacker's summary">&nbsp;
-<img src="store/log.png" width="300" alt="An attacker's log">
+<img src="store/log.png" width="300" alt="The log of attacks">
 </div>
 
 ## A name worth attacking
 
-Pick a disguise: a home server, a database server, a router or camera,
-everything, or your own mix. Each comes with bait names, such as
-`NAS-BACKUP` or `FINANCE-DB`, or type your own. The name shows in network
-discovery, at every decoy and in your router's list. Your device's real
-name never changes.
+In **Settings**, type a bait name, such as `NAS-BACKUP` or `FINANCE-DB`. It
+shows in network discovery and at every decoy, and your router is told it.
+Your device's real name never changes. Under **Services**, pick what to
+fake: a home server, a database server, a router or camera, everything, or
+your own mix.
 
 SSH and Telnet let an intruder in after a few tries, to a fake shell that
 logs each command. Nothing they send is ever run, and no link they give is
@@ -61,15 +61,19 @@ scp cardputer-honeypot_*_arm64.deb <user>@<device>:
 ssh -t <user>@<device> sudo apt install ./cardputer-honeypot_*_arm64.deb
 ```
 
-Open Honeypot. Three steps set it up: a disguise, Telegram (or skip it),
-start. It keeps watching behind other apps and in the dark. Closing it
-stops it.
+Open Honeypot and press **Enter** to start. It keeps watching behind other
+apps and in the dark. Closing it stops it.
+
+The dashboard counts devices, suspects, logins and scans, with the last 24
+hours below. **Log** lists every device that came by. Open one for what it
+did, event by event. **Export** saves the log as a file or sends it to your
+Telegram.
 
 ## Telegram
 
 1. Send `/newbot` to [@BotFather](https://t.me/BotFather) and copy the token.
-2. In **Alerts**, press **Phone**, scan the QR code and paste the token on
-   the page that opens. Or press **Type**.
+2. In **Settings**, **Telegram alerts**, press **Phone**, scan the QR code
+   and paste the token on the page that opens. Or press **Type**.
 3. Scan the second code and press **Start** in your bot.
 
 The page works once, on your own Wi-Fi, and scrambles the token with a key

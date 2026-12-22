@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{fresh, lint, rig};
+use common::{NAME, SERVICES, fresh, lint, rig};
 use honeypot::decoy::Kind;
 use honeypot::engine::State;
 use honeypot::packet::{Packet, Probe, SYN};
@@ -41,13 +41,11 @@ fn an_intruder_is_logged_noticed_and_kept() {
 
     // The same pages a user would open, each within the design rules.
     lint(&mut r.d, "home");
-    r.press("enter");
-    lint(&mut r.d, "attacker");
-    r.press("enter");
-    lint(&mut r.d, "log");
-    r.press("enter");
-    lint(&mut r.d, "event");
-    assert_eq!(r.d.depth(), 4);
+    for page in ["log", "attacker", "events", "event"] {
+        r.press("enter");
+        lint(&mut r.d, page);
+    }
+    assert_eq!(r.d.depth(), 5);
 
     r.d.terminate();
     assert!(r.d.quit());
@@ -103,32 +101,57 @@ fn a_crowd_of_connections_is_held_off() {
 }
 
 #[test]
-fn the_setup_steps_end_watching() {
-    let mut r = fresh("setup", |_| {});
+fn enter_starts_it_and_it_starts_so_next_time() {
+    let mut r = fresh("first", |_| {});
+    r.d.pump(20);
+    lint(&mut r.d, "off");
     assert_eq!(r.hive.engine().state, State::Off);
-    for step in ["disguise", "alerts", "ready"] {
-        r.d.pump(20);
-        lint(&mut r.d, step);
-        r.press(match step {
-            "alerts" => "7",
-            _ => "enter",
-        });
-    }
-    r.d.pump(50);
+    r.press("enter").pump(50);
     assert_eq!((r.d.depth(), r.hive.engine().state), (1, State::On));
 }
 
 #[test]
-fn a_new_disguise_changes_the_decoys() {
-    let mut r = rig("disguise");
-    r.press("6\nup\nup");
-    lint(&mut r.d, "disguise");
-    r.press("home\ndown\ndown\nenter");
-    r.d.pump(50);
+fn a_name_is_typed_and_checked() {
+    let mut r = rig("name");
+    r.setting(NAME);
+    lint(&mut r.d, "name");
+    r.press("type !\nenter");
+    assert_eq!(
+        r.d.dialog().unwrap().1,
+        Some("Only letters, digits and hyphens")
+    );
+    r.press("esc\nenter");
+    r.press(&"backspace\n".repeat(15));
+    r.press("type sql-prod-01\nenter").pump(50);
+    assert_eq!(r.hive.engine().setup.name, "SQL-PROD-01");
+    assert_eq!(r.hive.engine().state, State::On);
+}
+
+#[test]
+fn new_services_change_the_decoys() {
+    let mut r = rig("services");
+    r.setting(SERVICES);
+    lint(&mut r.d, "services");
+    r.press("home\ndown\nenter").pump(50);
     let e = r.hive.engine();
     assert_eq!(e.setup.name, "FINANCE-DB");
     assert!(e.open_decoys().contains(&Kind::Postgres));
     assert_eq!(e.state, State::On);
+}
+
+#[test]
+fn the_log_is_exported_and_cleared() {
+    let mut r = rig("export");
+    let mut s = r.connect(Kind::Ftp);
+    r.say(&mut s, "USER admin\r\n");
+    r.say(&mut s, "PASS s3cret\r\n");
+    r.pass(6);
+    r.press("6\n6");
+    lint(&mut r.d, "export");
+    assert_eq!(r.d.title(), "Export");
+    r.press("esc\nesc");
+    let day = r.hive.engine().book.activity(r.hive.engine().now().wall);
+    assert!(day.last().unwrap().1 > 0, "{day:?}");
 }
 
 #[test]
@@ -159,7 +182,7 @@ fn a_silent_scan_alerts_and_trust_silences_it() {
     assert_eq!(r.d.notices().len(), 1);
     assert_eq!(r.d.notices()[0].body, "Scanned 5 ports");
     r.pass(8);
-    r.press("enter");
+    r.press("enter\nenter");
     lint(&mut r.d, "scan");
     r.press("5");
     r.d.pump(20);

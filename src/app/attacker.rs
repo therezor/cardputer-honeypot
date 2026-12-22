@@ -1,21 +1,18 @@
 //! One device: what it did in plain words, then every event.
 
 use super::export::Export;
-use super::home::face;
+use super::log::face;
 use super::{Shared, Wish};
 use crate::book::Person;
 use crate::event::{Event, What};
 use crate::{when, words};
-use gh0st_app::Pick;
 use gh0st_app::prelude::*;
-use std::path::PathBuf;
 
 const TRUST: u32 = 1;
 const NAME: u32 = 2;
-const LOG: u32 = 3;
-const SAVE: u32 = 4;
-const SEND: u32 = 5;
-const DELETE: u32 = 6;
+const EVENTS: u32 = 3;
+const EXPORT: u32 = 4;
+const DELETE: u32 = 5;
 
 const ASK_NAME: u32 = 1;
 const ASK_DELETE: u32 = 2;
@@ -25,7 +22,6 @@ pub struct Attacker {
     key: String,
     title: String,
     scroll: Scroll,
-    export: Export,
 }
 
 impl Attacker {
@@ -37,7 +33,6 @@ impl Attacker {
             .map(Person::title)
             .unwrap_or_default();
         Attacker {
-            export: Export::new(hive.clone(), Some(key.clone())),
             hive,
             key,
             title,
@@ -91,7 +86,6 @@ impl Page for Attacker {
 
     fn commands(&self, c: &mut Commands) {
         let trusted = self.person().is_some_and(|p| p.trusted);
-        let bot = self.hive.engine().account.is_some();
         c.add(Command::toggle(TRUST, "Trust this device", trusted).keys("t"));
         c.add(
             Command::action(NAME, "Give it a name")
@@ -100,19 +94,12 @@ impl Page for Attacker {
                 .opens(),
         );
         c.add(
-            Command::action(LOG, "Everything it did")
+            Command::action(EVENTS, "Everything it did")
                 .keys("Enter")
-                .chip(7, "list", "Log")
+                .chip(7, "list", "Events")
                 .opens(),
         );
-        c.group("Report");
-        c.add(Command::action(SAVE, "Save as a file").keys("e").opens());
-        c.add(
-            Command::action(SEND, "Send to Telegram")
-                .keys("m")
-                .enabled(bot)
-                .opens(),
-        );
+        c.add(Command::action(EXPORT, "Export its log").keys("e").opens());
         c.add(Command::action(DELETE, "Delete").keys("Del").opens());
     }
 
@@ -139,9 +126,8 @@ impl Page for Attacker {
                     .value(p.name.as_deref().unwrap_or_default())
                     .yes("save"),
             ),
-            LOG => cx.push(Log::new(self.hive.clone(), self.key.clone())),
-            SAVE => self.export.save(cx),
-            SEND => self.export.send(cx),
+            EVENTS => cx.push(Events::new(self.hive.clone(), self.key.clone())),
+            EXPORT => cx.push(Export::new(self.hive.clone(), Some(self.key.clone()))),
             DELETE => cx.ask(
                 ASK_DELETE,
                 Dialog::confirm("Delete this device?", "Its log goes too.")
@@ -154,9 +140,6 @@ impl Page for Attacker {
     }
 
     fn answer(&mut self, id: u32, a: Answer, cx: &mut Cx) {
-        if self.export.answer(id, &a, cx) {
-            return;
-        }
         let Answer::Yes(text) = a else { return };
         match id {
             ASK_NAME => {
@@ -171,18 +154,6 @@ impl Page for Attacker {
             }
             _ => {}
         }
-    }
-
-    fn picked(&mut self, pick: Pick, paths: Option<Vec<PathBuf>>, cx: &mut Cx) {
-        self.export.picked(pick, paths, cx);
-    }
-
-    fn job(&mut self, job: Job, e: JobEvent, cx: &mut Cx) {
-        self.export.job(job, e, cx);
-    }
-
-    fn stop(&mut self, _: &mut Cx) {
-        self.export.stop();
     }
 
     fn key(&mut self, key: Key, _: &mut Cx) {
@@ -205,10 +176,10 @@ impl Page for Attacker {
     }
 }
 
-/// Events the log page lists.
+/// Events the page lists.
 const SHOWN_MAX: usize = 500;
 
-struct Log {
+struct Events {
     hive: Shared,
     key: String,
     events: Vec<Event>,
@@ -217,9 +188,9 @@ struct Log {
     list: List,
 }
 
-impl Log {
-    fn new(hive: Shared, key: String) -> Log {
-        let mut l = Log {
+impl Events {
+    fn new(hive: Shared, key: String) -> Events {
+        let mut l = Events {
             hive,
             key,
             events: Vec::new(),
@@ -238,9 +209,9 @@ impl Log {
     }
 }
 
-impl Page for Log {
+impl Page for Events {
     fn title(&self) -> &str {
-        "Log"
+        "Events"
     }
 
     fn icon(&self) -> &str {

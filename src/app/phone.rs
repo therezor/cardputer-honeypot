@@ -6,7 +6,7 @@
 //! gets noise. The key is as long as the token and used once.
 
 use super::Shared;
-use super::telegram::{Got, Handoff};
+use super::telegram::Handoff;
 use crate::bytes::{hex, random};
 use crate::{sys, telegram};
 use gh0st_app::prelude::*;
@@ -128,7 +128,7 @@ impl Phone {
         }
         self.close(w, cx);
         if let Some(t) = token {
-            *self.result.borrow_mut() = Some(Got::Token(t));
+            *self.result.borrow_mut() = Some(t);
             cx.back();
         }
     }

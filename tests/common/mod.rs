@@ -34,19 +34,20 @@ impl Drop for Rig {
     }
 }
 
-/// The app past its setup, watching.
+/// Settings' rows. The missing helper's warning is the first.
+pub const NAME: usize = 1;
+pub const SERVICES: usize = 2;
+pub const TELEGRAM: usize = 3;
+pub const SSH: usize = 4;
+
+/// The app opened and started.
 pub fn rig(name: &str) -> Rig {
     rig_with(name, |_| {})
 }
 
 pub fn rig_with(name: &str, change: impl FnOnce(&mut Env)) -> Rig {
     let mut r = fresh(name, change);
-    r.d.keys("enter")
-        .pump(20)
-        .keys("7")
-        .pump(20)
-        .keys("enter")
-        .pump(20);
+    r.d.keys("enter").pump(20);
     assert_eq!((r.d.depth(), r.hive.engine().state), (1, State::On));
     r
 }
@@ -91,6 +92,11 @@ impl Rig {
             self.d.keys(k).pump(5).frame();
         }
         &mut self.d
+    }
+
+    /// From the first page into a row of Settings.
+    pub fn setting(&mut self, row: usize) -> &mut Driver {
+        self.press(&format!("7\nhome\n{}enter", "down\n".repeat(row)))
     }
 
     /// Lets `s` seconds pass for the app's clock and its timers.

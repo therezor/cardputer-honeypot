@@ -8,7 +8,7 @@ use crate::detect::mac_text;
 use crate::event::{Event, Weight, What};
 use crate::packet::Mac;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{self, Write};
 use std::net::IpAddr;
@@ -145,14 +145,21 @@ pub struct Book {
     /// Lines not yet written, by key.
     waiting: HashMap<String, String>,
     pace: HashMap<String, Pace>,
+    /// Looks and alarms by half hour.
+    activity: BTreeMap<u64, (u32, u32)>,
     dirty: bool,
 }
+
+/// The dashboard's graph: a day in half hours.
+const SLOT: u64 = 1800;
+pub const SLOTS: usize = 48;
 
 impl Book {
     pub fn empty() -> Book {
         Book {
             dir: PathBuf::new(),
             people: Vec::new(),
+            activity: BTreeMap::new(),
             waiting: HashMap::new(),
             pace: HashMap::new(),
             dirty: false,
@@ -174,8 +181,31 @@ impl Book {
         Book {
             dir: dir.to_path_buf(),
             people: people.into_iter().filter(|p| safe(&p.key)).collect(),
+            activity: fs::read(dir.join("activity.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default(),
             ..Book::empty()
         }
+    }
+
+    fn count(&mut self, at: u64, alarm: bool) {
+        let slot = at / SLOT;
+        let n = self.activity.entry(slot).or_default();
+        let n = if alarm { &mut n.1 } else { &mut n.0 };
+        *n = n.saturating_add(1);
+        // A clock set back must not keep slots from the future for ever.
+        self.activity
+            .retain(|s, _| (slot.saturating_sub(SLOTS as u64)..=slot).contains(s));
+    }
+
+    /// Looks and alarms in each half hour of the last day, oldest first.
+    pub fn activity(&self, now: u64) -> [(u32, u32); SLOTS] {
+        let last = now / SLOT;
+        std::array::from_fn(|i| {
+            let slot = (last + 1 + i as u64).saturating_sub(SLOTS as u64);
+            self.activity.get(&slot).copied().unwrap_or_default()
+        })
     }
 
     pub fn people(&self) -> &[Person] {
@@ -230,6 +260,8 @@ impl Book {
             return;
         };
         p.add(e);
+        let alarm = e.what.weight() == Weight::Alarm && !p.trusted;
+        self.count(e.at, alarm);
         self.dirty = true;
         let pace = self.pace.entry(key.into()).or_insert(Pace {
             minute: 0,
@@ -318,6 +350,10 @@ impl Book {
         let new = self.dir.join("people.json.new");
         fs::write(&new, serde_json::to_vec(&self.people)?)?;
         fs::rename(&new, self.dir.join("people.json"))?;
+        fs::write(
+            self.dir.join("activity.json"),
+            serde_json::to_vec(&self.activity)?,
+        )?;
         self.dirty = false;
         Ok(())
     }
@@ -340,6 +376,7 @@ impl Book {
         if let Some(key) = least {
             self.delete(&key);
         }
+        self.activity.clear();
     }
 
     pub fn delete(&mut self, key: &str) {

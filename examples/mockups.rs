@@ -70,171 +70,69 @@ fn log(now: u64) -> String {
     .collect()
 }
 
-/// One scene: what is on disk before, and the keys that lead to it.
+/// Looks and alarms by half hour, with a bad afternoon.
+fn activity(now: u64) -> String {
+    let day = [
+        (41, 1, 0),
+        (33, 2, 0),
+        (20, 1, 0),
+        (19, 3, 0),
+        (11, 1, 0),
+        (6, 2, 1),
+        (3, 4, 9),
+        (2, 6, 40),
+        (1, 8, 120),
+        (0, 5, 44),
+    ];
+    let all: Vec<String> = day
+        .iter()
+        .map(|(ago, looks, alarms)| format!(r#""{}":[{looks},{alarms}]"#, now / 1800 - ago))
+        .collect();
+    format!("{{{}}}", all.join(","))
+}
+
+/// One scene: whether people came by, and the keys that lead to it.
 struct Scene {
     name: &'static str,
     people: bool,
-    setup: bool,
     keys: &'static str,
 }
 
+const fn scene(name: &'static str, people: bool, keys: &'static str) -> Scene {
+    Scene { name, people, keys }
+}
+
+/// Settings opens on Name; Services, Telegram, SSH and the router follow.
 const SCENES: &[Scene] = &[
-    Scene {
-        name: "1-setup-disguise",
-        people: false,
-        setup: true,
-        keys: "",
-    },
-    Scene {
-        name: "2-setup-alerts",
-        people: false,
-        setup: true,
-        keys: "enter",
-    },
-    Scene {
-        name: "3-setup-ready",
-        people: false,
-        setup: true,
-        keys: "enter\n7",
-    },
-    Scene {
-        name: "4-watching",
-        people: false,
-        setup: false,
-        keys: "",
-    },
-    Scene {
-        name: "5-stopped",
-        people: false,
-        setup: false,
-        keys: "5",
-    },
-    Scene {
-        name: "6-home",
-        people: true,
-        setup: false,
-        keys: "",
-    },
-    Scene {
-        name: "7-attacker",
-        people: true,
-        setup: false,
-        keys: "enter",
-    },
-    Scene {
-        name: "8-attacker-facts",
-        people: true,
-        setup: false,
-        keys: "enter\ndown\ndown\ndown\ndown",
-    },
-    Scene {
-        name: "9-log",
-        people: true,
-        setup: false,
-        keys: "enter\n7",
-    },
-    Scene {
-        name: "10-event",
-        people: true,
-        setup: false,
-        keys: "enter\n7\ndown\ndown\nenter",
-    },
-    Scene {
-        name: "11-attacker-menu",
-        people: true,
-        setup: false,
-        keys: "enter\n8",
-    },
-    Scene {
-        name: "12-delete",
-        people: true,
-        setup: false,
-        keys: "enter\ndelete",
-    },
-    Scene {
-        name: "13-disguise",
-        people: true,
-        setup: false,
-        keys: "6",
-    },
-    Scene {
-        name: "14-bait-name",
-        people: true,
-        setup: false,
-        keys: "6\nhome\nenter",
-    },
-    Scene {
-        name: "15-type-name",
-        people: true,
-        setup: false,
-        keys: "6\nhome\nenter\nend\nenter",
-    },
-    Scene {
-        name: "16-decoys",
-        people: true,
-        setup: false,
-        keys: "6\nend\nenter",
-    },
-    Scene {
-        name: "17-alerts",
-        people: true,
-        setup: false,
-        keys: "7",
-    },
-    Scene {
-        name: "18-token",
-        people: true,
-        setup: false,
-        keys: "7\n7",
-    },
-    Scene {
-        name: "19-phone",
-        people: true,
-        setup: false,
-        keys: "7\n5",
-    },
-    Scene {
-        name: "19-pair",
-        people: true,
-        setup: false,
-        keys: "7\n7\ntoken",
-    },
-    Scene {
-        name: "20-settings",
-        people: true,
-        setup: false,
-        keys: "s",
-    },
-    Scene {
-        name: "21-replace-ssh",
-        people: true,
-        setup: false,
-        keys: "s\nenter",
-    },
-    Scene {
-        name: "22-menu",
-        people: true,
-        setup: false,
-        keys: "8",
-    },
-    Scene {
-        name: "23-help",
-        people: true,
-        setup: false,
-        keys: "help",
-    },
-    Scene {
-        name: "23-connected",
-        people: true,
-        setup: false,
-        keys: "7\nconnected",
-    },
-    Scene {
-        name: "24-no-helper",
-        people: false,
-        setup: false,
-        keys: "",
-    },
+    scene("1-off", false, ""),
+    scene("2-quiet", false, "enter"),
+    scene("3-attacked", true, "enter"),
+    scene("4-off-with-log", true, ""),
+    scene("5-log", true, "6"),
+    scene("6-log-empty", false, "6"),
+    scene("7-attacker", true, "6\nenter"),
+    scene("8-attacker-facts", true, "6\nenter\ndown\ndown\ndown\ndown"),
+    scene("9-events", true, "6\nenter\n7"),
+    scene("10-event", true, "6\nenter\n7\ndown\ndown\nenter"),
+    scene("11-attacker-menu", true, "6\nenter\n8"),
+    scene("12-delete", true, "6\nenter\ndelete"),
+    scene("13-export", true, "6\n6"),
+    scene("14-clear", true, "6\n8\ndown\nenter"),
+    scene("15-settings", true, "7"),
+    scene("16-name", true, "7\nenter"),
+    scene("17-services", true, "7\ndown\nenter"),
+    scene("18-custom", true, "7\ndown\nenter\nend\nenter"),
+    scene("19-telegram", true, "7\ndown\ndown\nenter"),
+    scene("20-token", true, "7\ndown\ndown\nenter\n7"),
+    scene("21-phone", true, "7\ndown\ndown\nenter\n5"),
+    scene("22-pair", true, "7\ndown\ndown\nenter\n7\ntoken"),
+    scene("23-connected", true, "7\ndown\ndown\nenter\nconnected"),
+    scene("24-settings-ssh", true, "7\nend"),
+    scene("25-replace-ssh", true, "7\ndown\ndown\ndown\nenter"),
+    scene("26-menu", true, "enter\n8"),
+    scene("27-help", true, "help"),
+    scene("28-no-helper", false, "enter"),
+    scene("29-warning-no-helper", false, "enter\n7\nenter"),
 ];
 
 fn build(scene: &Scene, (w, h): (i32, i32), root: &Path) -> Driver {
@@ -245,6 +143,7 @@ fn build(scene: &Scene, (w, h): (i32, i32), root: &Path) -> Driver {
     if scene.people {
         std::fs::write(dir.join("people.json"), people(now)).unwrap();
         std::fs::write(dir.join("log/2857be010203.jsonl"), log(now)).unwrap();
+        std::fs::write(dir.join("activity.json"), activity(now)).unwrap();
     }
     let env = Env {
         helper: "/nowhere".into(),
@@ -265,12 +164,6 @@ fn build(scene: &Scene, (w, h): (i32, i32), root: &Path) -> Driver {
         scene.name.ends_with("no-helper"),
     );
     let mut d = Driver::sized(Home::new(hive.clone()), w, h);
-    if !scene.setup {
-        for k in ["enter", "7", "enter"] {
-            d.keys(k).pump(15);
-            d.frame();
-        }
-    }
     for k in scene.keys.lines() {
         if k == "connected" {
             hive.pose_bot(honeypot::telegram::Account {

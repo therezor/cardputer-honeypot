@@ -14,8 +14,8 @@
       "store/home.png",
       "store/attacker.png",
       "store/log.png",
-      "store/disguise.png",
-      "store/watching.png"
+      "store/settings.png",
+      "store/start.png"
     ],
     "icon": "icon.png",
     "license": "MIT",

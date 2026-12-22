@@ -1,62 +1,40 @@
-//! The first page: whether it watches, and who has come by.
+//! The first page: a dashboard, and the owner of all the engine runs.
 
-use super::attacker::Attacker;
-use super::disguise::Disguises;
+use super::log::Log;
 use super::settings::Settings;
-use super::telegram::Alerts;
-use super::{Shared, Wish, first_run};
-use crate::book::Person;
-use crate::engine::{Problem, State};
+use super::{Shared, Wish};
+use crate::book::SLOTS;
+use crate::engine::State;
 use crate::telegram::{Account, SECRET, SECRET_LABEL};
-use crate::{when, words};
+use crate::words;
+use gh0st_app::gfx::{Color, Rect, Theme, color, icon};
 use gh0st_app::prelude::*;
 use gh0st_app::secret::{Keyring, Lookup};
 
 const POWER: u32 = 1;
-const DISGUISE: u32 = 2;
-const ALERTS: u32 = 3;
-const SETTINGS: u32 = 4;
+const LOG: u32 = 2;
+const SETTINGS: u32 = 3;
 
 /// It was on when the app closed, so it starts with it.
 const ON: &str = "honeypot.on";
-/// First run is done.
-const READY: &str = "honeypot.ready";
 
 pub struct Home {
     hive: Shared,
-    list: List,
     keyring: Option<Keyring>,
     keyring_watch: Option<Watch>,
     prompt: Option<String>,
     bell: Option<Watch>,
-    /// The OS turns Wi-Fi off in the dark, which would blind us.
-    wifi_sleeps: bool,
 }
 
 impl Home {
     pub fn new(hive: Shared) -> Home {
         Home {
             hive,
-            list: List::stopping(),
             keyring: None,
             keyring_watch: None,
             prompt: None,
             bell: None,
-            wifi_sleeps: false,
         }
-    }
-
-    fn warnings(&self) -> Vec<Warning> {
-        let e = self.hive.engine();
-        let mut v: Vec<Warning> = e.problems().iter().filter_map(warning).collect();
-        if self.wifi_sleeps && e.state == State::On {
-            v.push(Warning {
-                title: "Wi-Fi sleeps in the dark".into(),
-                note: "Nothing is watched then",
-                more: "Settings turns Wi-Fi off a while after the screen goes dark. Set that to Never to keep watching.",
-            });
-        }
-        v
     }
 
     fn power(&mut self, cx: &mut Cx) {
@@ -70,33 +48,9 @@ impl Home {
         cx.settings().set_bool(ON, on);
     }
 
-    /// The list: who is suspicious, what stands in the way, then the rest.
-    fn items(&self) -> Vec<Item> {
-        let e = self.hive.engine();
-        let (bad, rest): (Vec<_>, Vec<_>) = e
-            .book
-            .by_interest()
-            .into_iter()
-            .partition(|p| p.suspicious());
-        let person = |p: &Person| Item::Person(p.clone());
-        bad.into_iter()
-            .map(person)
-            .chain(self.warnings().into_iter().map(Item::Warning))
-            .chain(rest.into_iter().map(person))
-            .collect()
-    }
-
-    fn open(&mut self, i: usize, cx: &mut Cx) {
-        match self.items().into_iter().nth(i) {
-            Some(Item::Person(p)) => cx.push(Attacker::new(self.hive.clone(), p.key)),
-            Some(Item::Warning(w)) => cx.ask(0, Dialog::confirm(&w.title, w.more).yes("OK")),
-            None if self.hive.engine().state == State::Off => self.power(cx),
-            None => {}
-        }
-    }
-
     fn read_config(&mut self, cx: &mut Cx) {
-        self.wifi_sleeps = cx.settings().get_int("gh0st.dark.wifi_off").is_some();
+        let sleeps = cx.settings().get_int("gh0st.dark.wifi_off").is_some();
+        self.hive.0.wifi_sleeps.set(sleeps);
     }
 
     // The keyring holds the Telegram account.
@@ -155,11 +109,6 @@ impl Home {
         }
         let mut e = self.hive.engine_mut();
         match w {
-            Wish::Start => {
-                e.start(cx);
-                cx.settings().set_bool(ON, true);
-                cx.settings().set_bool(READY, true);
-            }
             Wish::Setup(s) => {
                 if s != e.setup {
                     s.save(cx);
@@ -176,88 +125,13 @@ impl Home {
                 for key in all {
                     e.delete(&key, cx);
                 }
+                e.book.clear();
             }
             Wish::Packets(all) => all.iter().for_each(|p| e.packet(cx, None, p)),
             Wish::Account(_) => {}
         }
         e.arm(cx);
         cx.redraw();
-    }
-}
-
-enum Item {
-    Person(Person),
-    Warning(Warning),
-}
-
-struct Warning {
-    title: String,
-    note: &'static str,
-    more: &'static str,
-}
-
-fn warning(p: &Problem) -> Option<Warning> {
-    let w = |title: &str, note, more| {
-        Some(Warning {
-            title: title.into(),
-            note,
-            more,
-        })
-    };
-    match p {
-        // The user's own choice, and Settings says so.
-        Problem::SshIsReal => None,
-        Problem::NoHelper => w(
-            "Scans go unseen",
-            "Some decoys are closed too",
-            "The part of the app that opens low ports isn't running. Restart the device, or install Honeypot again.",
-        ),
-        Problem::NoNetwork => w(
-            "No network",
-            "Join Wi-Fi to watch it",
-            "Join a network in Settings. If you are on one, check that Settings, Apps, Honeypot has Network on.",
-        ),
-        Problem::Taken(kinds) => {
-            let ports: Vec<u16> = kinds.iter().map(|k| k.port()).collect();
-            Some(Warning {
-                title: format!("No decoy for {}", words::services(&ports)),
-                note: "Another program has the port",
-                more: "Another program on this device already answers there. The other decoys work.",
-            })
-        }
-        Problem::SshStayed => w(
-            "Your SSH is still on",
-            "So there is no SSH decoy",
-            "It didn't stop. Start the honeypot again and give your password when asked, or turn this off in Settings.",
-        ),
-        Problem::SshStillOff => w(
-            "Your SSH is still off",
-            "Turn it on in Settings",
-            "It didn't start again. Turn SSH on in the device's Settings, or restart the device.",
-        ),
-        Problem::NameTaken => w(
-            "The bait name is taken",
-            "Another device here has it",
-            "The decoys still use it, but the network won't list it. Pick another name under Disguise.",
-        ),
-        Problem::Telegram(why) => w(
-            "Telegram stopped",
-            why,
-            "Connect the bot again under Alerts.",
-        ),
-    }
-}
-
-/// The icon for a person: what they are, or what they did.
-pub fn face(p: &Person) -> &'static str {
-    if p.trusted {
-        "check"
-    } else if p.outside {
-        "globe"
-    } else if p.suspicious() {
-        "triangle-alert"
-    } else {
-        "eye"
     }
 }
 
@@ -287,9 +161,7 @@ impl Page for Home {
         self.bell = Some(cx.watch(self.hive.bell()));
         self.read_config(cx);
         self.read_account(cx);
-        if !cx.settings().get_bool(READY).unwrap_or(false) {
-            cx.push(first_run(self.hive.clone()));
-        } else if cx.settings().get_bool(ON).unwrap_or(true) {
+        if cx.settings().get_bool(ON).unwrap_or(false) {
             self.hive.engine_mut().start(cx);
         }
     }
@@ -340,94 +212,205 @@ impl Page for Home {
                 .chip(5, "square", "Stop")
         });
         c.add(
-            Command::action(DISGUISE, "Disguise")
-                .keys("d")
-                .chip(6, "eye-off", "Disguise")
+            Command::action(LOG, "Log of attacks")
+                .keys("l")
+                .chip(6, "list", "Log")
                 .opens(),
         );
         c.add(
-            Command::action(ALERTS, "Telegram alerts")
-                .keys("a")
-                .chip(7, "bell", "Alerts")
-                .opens(),
-        );
-        c.add(
-            Command::action(SETTINGS, "Honeypot settings")
+            Command::action(SETTINGS, "Settings")
                 .keys("s")
+                .chip(7, "settings", "Settings")
                 .opens(),
         );
     }
 
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
-        let hive = self.hive.clone();
         match id {
             POWER => self.power(cx),
-            DISGUISE => cx.push(Disguises::new(hive)),
-            ALERTS => cx.push(Alerts::new(hive)),
-            SETTINGS => cx.push(Settings::new(hive)),
+            LOG => cx.push(Log::new(self.hive.clone())),
+            SETTINGS => cx.push(Settings::new(self.hive.clone())),
             _ => {}
         }
     }
 
+    /// Enter starts it. Once it watches, Enter shows what it saw.
     fn key(&mut self, key: Key, cx: &mut Cx) {
-        match self.list.key(key) {
-            Some(Action::Open(i)) => self.open(i, cx),
-            None if key == Key::Enter => self.open(0, cx),
-            _ => {}
+        if key == Key::Enter {
+            let off = self.hive.engine().state == State::Off;
+            self.command(if off { POWER } else { LOG }, Step::Run, cx);
         }
+    }
+
+    fn pointer(&mut self, e: &Pointer, cx: &mut Cx) -> bool {
+        let hit = e.kind == PointerKind::Press && e.target == Some(Target::Raw(LOG));
+        if hit {
+            self.command(LOG, Step::Run, cx);
+        }
+        hit
     }
 
     fn draw(&self, ui: &mut Ui) {
         let e = self.hive.engine();
-        let items = self.items();
+        let t = *ui.theme();
+        let all = ui.rest();
+        let (x, w) = (all.x + t.m.margin, all.w - 2 * t.m.margin);
+        let gap = t.m.gap;
+        let hero = Rect::new(x, all.y, w, t.m.head_h + t.m.note_h);
+        self.hero(ui, hero);
+
+        let tiles = Rect::new(x, hero.bottom() + gap, w, t.m.head_h + t.m.note_h + gap);
+        let count = |f: fn(&crate::book::Person) -> u32| -> u32 {
+            e.book.people().iter().map(f).fold(0, u32::saturating_add)
+        };
+        let suspects = e.suspicious() as u32;
+        let numbers = [
+            (count(|_| 1), "Devices", t.c.fg),
+            (
+                suspects,
+                "Suspects",
+                if suspects > 0 { t.c.critical } else { t.c.fg },
+            ),
+            (count(|p| p.did.logins), "Logins", t.c.fg),
+            (
+                count(|p| u32::from(p.did.scanned > 1 || p.did.swept > 0)),
+                "Scans",
+                t.c.fg,
+            ),
+        ];
+        let each = (w - 3 * gap) / 4;
+        for (i, (n, label, ink)) in (0..).zip(numbers) {
+            let r = Rect::new(tiles.x + i * (each + gap), tiles.y, each, tiles.h);
+            let ink = if n == 0 { t.c.muted } else { ink };
+            tile(ui, &t, r, &words::short_count(n), label, ink);
+        }
+        ui.hit(tiles, Target::Raw(LOG));
+
+        let left = all.bottom() - tiles.bottom() - gap;
+        let graph = Rect::new(x, tiles.bottom() + gap, w, left.min(w / 6));
+        activity(ui, &t, graph, &e.book.activity(e.now().wall));
+
+        // A larger screen has room for who came last.
+        let line = t.m.line_h;
+        let fit = (all.bottom() - graph.bottom() - gap) / line - 2;
+        let people = e.book.by_interest();
+        if fit > 0 && !people.is_empty() {
+            let rest = Rect::new(all.x, graph.bottom() + gap, all.w, (fit + 2) * line);
+            ui.region(rest, |ui| {
+                ui.section("Latest");
+                for p in people.iter().take(fit as usize) {
+                    let r = ui.take(line);
+                    let base = r.y + (line + t.f.small.cap()) / 2;
+                    let half = w / 2;
+                    let c = ui.canvas();
+                    t.f.small
+                        .draw_elided(c, x, base, &p.title(), half - gap, t.c.fg);
+                    let did = words::short(p);
+                    t.f.small
+                        .draw_elided(c, x + half, base, &did, half, t.c.muted);
+                }
+            });
+        }
+    }
+}
+
+impl Home {
+    /// The state in one glance: a shield, what is so, and where.
+    fn hero(&self, ui: &mut Ui, r: Rect) {
+        let e = self.hive.engine();
+        let t = *ui.theme();
+        let suspects = e.suspicious() as u32;
+        let warning = self.hive.warnings().into_iter().next();
         let place = match e.net.ip {
             Some(ip) => format!("{} on {ip}", e.setup.name),
             None => e.setup.name.clone(),
         };
-        if items.is_empty() {
-            let what = format!(
-                "{place}\n{}",
-                words::count(e.open_decoys().len() as u32, "decoy", "decoys")
-            );
-            return match e.state {
-                State::Off => ui.notice(
-                    "shield",
-                    None,
-                    "Not watching",
-                    &format!("{} is ready", e.setup.name),
-                    &[("Enter", "start")],
-                ),
-                State::Starting => ui.notice("shield", Some(Tone::Info), "Starting", &place, &[]),
-                State::On => {
-                    ui.notice("shield", Some(Tone::Ok), "Watching. Nobody yet", &what, &[])
-                }
-            };
-        }
-        let word = match (e.suspicious() as u32, e.state) {
-            (0, State::On) => "Nobody suspicious".into(),
-            (0, _) => "Not watching".into(),
-            (n, _) => words::count(n, "suspicious device", "suspicious devices"),
+        let (title, tone) = match (e.state, suspects) {
+            (State::Off, _) => ("Not watching".to_string(), None),
+            (State::Starting, _) => ("Starting".into(), Some(Tone::Info)),
+            (State::On, 0) => {
+                let blind = warning.is_some();
+                let tone = if blind { Tone::Warning } else { Tone::Ok };
+                ("All quiet".into(), Some(tone))
+            }
+            (State::On, n) => (
+                words::count(n, "suspicious device", "suspicious devices"),
+                Some(Tone::Critical),
+            ),
         };
-        ui.header(&Header::new(&word).meta(&place));
-        let now = e.now().wall;
-        let text: Vec<(String, String, String)> = items
-            .iter()
-            .map(|i| match i {
-                Item::Person(p) => (p.title(), when::short(p.last, now), words::short(p)),
-                Item::Warning(w) => (w.title.clone(), String::new(), w.note.into()),
-            })
-            .collect();
-        let rows: Vec<Row> = items
-            .iter()
-            .zip(&text)
-            .map(|(item, (title, time, note))| match item {
-                Item::Person(p) if p.suspicious() => {
-                    Row::info(title, time).note(note).icon(face(p)).danger()
-                }
-                Item::Person(p) => Row::info(title, time).note(note).icon(face(p)).dim(),
-                Item::Warning(_) => Row::link(title).note(note).icon("info"),
-            })
-            .collect();
-        ui.list(&self.list, &rows);
+        let (line, ink) = match (e.state, warning) {
+            (State::Off, _) => ("Press Enter to start".to_string(), t.c.accent),
+            (State::On, Some(w)) => (w.title, t.c.warning),
+            _ => (place, t.c.muted),
+        };
+        let ring = tone.map_or(t.c.muted, |tone| t.c.tone(tone));
+        let c = ui.canvas();
+        let size = r.h;
+        c.round_rect(
+            Rect::new(r.x, r.y, size, size),
+            t.m.radius_large,
+            color::mix(t.c.bg, ring, 48),
+        );
+        let at = (size - icon::IconSize::Medium as i32) / 2;
+        icon::draw(
+            c,
+            "shield",
+            icon::IconSize::Medium,
+            r.x + at,
+            r.y + at,
+            ring,
+        );
+        let (tx, tw) = (r.x + size + t.m.pad, r.w - size - t.m.pad);
+        let half = r.h / 2;
+        let base = |y: i32, h: i32, cap: i32| y + (h + cap) / 2;
+        t.f.title
+            .draw_elided(c, tx, base(r.y, half, t.f.title.cap()), &title, tw, t.c.fg);
+        t.f.small.draw_elided(
+            c,
+            tx,
+            base(r.y + half, half, t.f.small.cap()),
+            &line,
+            tw,
+            ink,
+        );
+    }
+}
+
+fn tile(ui: &mut Ui, t: &Theme, r: Rect, number: &str, label: &str, ink: Color) {
+    let c = ui.canvas();
+    c.pane(r, t.m.radius, t.c.surface);
+    let centre = |f: &gh0st_app::gfx::Font, s: &str| r.x + (r.w - f.measure(s)) / 2;
+    let mid = r.y + t.m.head_h;
+    let base = r.y + (t.m.head_h + t.f.title.cap()) / 2 + t.m.gap / 2;
+    t.f.title
+        .draw(c, centre(&t.f.title, number), base, number, ink);
+    let base = mid + (r.bottom() - mid + t.f.small.cap()) / 2;
+    t.f.small
+        .draw(c, centre(&t.f.small, label), base, label, t.c.muted);
+}
+
+/// A day in half hours, now at the right. Alarms stand on top of looks.
+fn activity(ui: &mut Ui, t: &Theme, r: Rect, day: &[(u32, u32); SLOTS]) {
+    let c = ui.canvas();
+    let label = "24 h";
+    let base = r.y + (r.h + t.f.small.cap()) / 2;
+    t.f.small.draw(c, r.x, base, label, t.c.muted);
+    let x = r.x + t.f.small.measure(label) + t.m.pad;
+    let at = |i: i32| x + i * (r.right() - x + 1) / SLOTS as i32;
+    // One login beside a thousand must still show, so the scale is a log.
+    let high = |n: u32| f64::from(n).ln_1p();
+    let top = day
+        .iter()
+        .map(|&(a, b)| high(a + b))
+        .fold(high(8), f64::max);
+    for (i, &(looks, alarms)) in (0..).zip(day) {
+        let (bx, bar) = (at(i), at(i + 1) - at(i) - 1);
+        let h = (high(looks.saturating_add(alarms)) / top * f64::from(r.h)) as i32;
+        if h < 2 {
+            c.fill(Rect::new(bx, r.bottom() - 2, bar, 2), t.c.border);
+            continue;
+        }
+        let ink = if alarms > 0 { t.c.critical } else { t.c.accent };
+        c.fill(Rect::new(bx, r.bottom() - h, bar, h), ink);
     }
 }

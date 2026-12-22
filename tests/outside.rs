@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Rig, lint, rig_with};
+use common::{Rig, SERVICES, SSH, TELEGRAM, lint, rig_with};
 use honeypot::decoy::Kind;
 use honeypot::engine::{Problem, State};
 use std::os::unix::fs::PermissionsExt;
@@ -50,8 +50,8 @@ fn telegram_pairs_sends_and_recovers() {
     };
     let fake = script("ok");
     let mut r = rig_with("telegram", |e| e.curl = fake);
-    r.press("7");
-    lint(&mut r.d, "alerts");
+    r.setting(TELEGRAM);
+    lint(&mut r.d, "telegram");
     // Typed wrong, then right.
     r.press("7\ntype nonsense\nenter");
     assert_eq!(r.d.dialog().unwrap().1, Some("That isn't a bot token"));
@@ -81,7 +81,7 @@ fn telegram_pairs_sends_and_recovers() {
     let sent = std::fs::read_to_string(&log).unwrap();
     assert!(sent.contains("text=🍯 This is a test"), "{sent}");
     lint(&mut r.d, "connected");
-    r.press("esc");
+    r.press("esc\nesc");
 
     // Offline, an alert waits, then goes.
     script("offline");
@@ -127,7 +127,8 @@ fn ssh_is_left_alone_until_asked_and_always_comes_back() {
     );
 
     // The switch: a warning, then the swap.
-    r.press("s\nenter\nesc");
+    r.setting(SSH);
+    r.press("esc");
     assert!(!r.hive.engine().setup.replace_ssh);
     r.press("enter\nenter").pump(30).jobs(4000);
     assert!(!dir.join("on").exists());
@@ -136,8 +137,11 @@ fn ssh_is_left_alone_until_asked_and_always_comes_back() {
     r.press("esc");
 
     // A new disguise keeps SSH stopped, with no second prompt.
-    r.press("6\nhome\ndown\ndown\nenter").pump(30).jobs(4000);
-    r.press("6\nhome\ndown\nenter").pump(30).jobs(4000);
+    for d in ["home\ndown\nenter", "home\nenter"] {
+        r.setting(SERVICES);
+        r.press(d).pump(30).jobs(4000);
+        r.press("esc");
+    }
     assert_eq!(r.hive.engine().state, State::On);
 
     // Stop gives it back, and so does closing the app.
@@ -156,7 +160,8 @@ fn a_refused_password_leaves_ssh_and_the_rest_running() {
     std::fs::write(dir.join("on"), "").unwrap();
     std::fs::write(dir.join("refuse"), "").unwrap();
     let mut r = ssh_rig(&dir);
-    r.press("s\nenter\nenter").pump(30).jobs(4000);
+    r.setting(SSH);
+    r.press("enter").pump(30).jobs(4000);
     let e = r.hive.engine();
     assert_eq!(e.state, State::On);
     assert!(e.problems().contains(&Problem::SshStayed));
@@ -179,10 +184,8 @@ fn the_router_gets_the_name_and_loses_it_again() {
     );
 
     // A new name: the old one off, the new one on.
-    r.press("6\nhome\ndown\ndown\nenter")
-        .pump(30)
-        .jobs(4000)
-        .jobs(4000);
+    r.setting(SERVICES);
+    r.press("home\ndown\nenter").pump(30).jobs(4000).jobs(4000);
     assert_eq!(read(&dir, "name"), "FINANCE-DB\n");
     let calls = read(&dir, "calls");
     assert!(
@@ -191,6 +194,7 @@ fn the_router_gets_the_name_and_loses_it_again() {
     );
 
     // Stop, start, then close: the profile is as it was.
+    r.press("esc");
     r.press("5").jobs(4000);
     assert_eq!(
         (read(&dir, "name").as_str(), read(&dir, "send").as_str()),
@@ -209,7 +213,8 @@ fn the_phone_page_sends_the_token_scrambled() {
     let log = dir.join("log");
     let curl = stand_in(&dir, "curl", &format!("FAKE_CURL_LOG={}", log.display()));
     let mut r = rig_with("phone", |e| e.curl = curl);
-    r.press("7\n5").pump(20);
+    r.setting(TELEGRAM);
+    r.press("5").pump(20);
     let url = r.hive.qr().unwrap();
     assert!(!url.split('#').next().unwrap().contains(TOKEN));
 

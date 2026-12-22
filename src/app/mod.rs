@@ -5,20 +5,20 @@
 mod attacker;
 mod disguise;
 mod export;
-mod first_run;
 mod home;
+mod log;
 mod phone;
 mod settings;
 mod telegram;
+mod warnings;
 
-pub use first_run::first_run;
 pub use home::Home;
 
 use crate::engine::{Engine, Env};
 use crate::setup::Setup;
 use crate::telegram::Account;
 use gh0st_app::prelude::*;
-use std::cell::{Ref, RefCell, RefMut};
+use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -27,7 +27,6 @@ use std::rc::Rc;
 /// What a page above asks of the first one.
 #[derive(Debug)]
 pub enum Wish {
-    Start,
     Setup(Setup),
     /// A new Telegram account, or none.
     Account(Option<Account>),
@@ -47,6 +46,8 @@ struct Hive {
     bell: (UnixStream, UnixStream),
     /// What the QR code on the screen says.
     qr: RefCell<Option<String>>,
+    /// The device turns Wi-Fi off in the dark.
+    wifi_sleeps: Cell<bool>,
 }
 
 #[derive(Clone)]
@@ -62,6 +63,7 @@ impl Shared {
             wishes: RefCell::default(),
             bell,
             qr: RefCell::default(),
+            wifi_sleeps: Cell::default(),
         })))
     }
 

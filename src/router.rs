@@ -49,11 +49,11 @@ impl Told {
             out.lines().find_map(at)
         };
         let (profile, old, send) = (value("profile=")?, value("name=")?, value("send=")?);
-        // nmcli prints `-1 (default)` for some settings and `default` for
-        // others, by version. Only yes and no are the user's own.
-        let send = match send.as_str() {
-            "yes" | "true" | "1 (yes)" => "yes",
-            "no" | "false" | "0 (no)" => "no",
+        // nmcli says `1 (true)` or `yes` and `-1 (default)` or `default`,
+        // by version. Only yes and no are the user's own.
+        let send = match send.split(' ').next() {
+            Some("yes" | "true" | "1") => "yes",
+            Some("no" | "false" | "0") => "no",
             _ => "default",
         };
         // Our own name there is left from a run that was cut short.
@@ -102,7 +102,7 @@ mod tests {
             Some(("".into(), "default".into()))
         );
         assert_eq!(
-            t("profile=u\nname=mine\nsend=no\nok\n"),
+            t("profile=u\nname=mine\nsend=0 (false)\nok\n"),
             Some(("mine".into(), "no".into()))
         );
         assert_eq!(t("profile=u\n"), None);
