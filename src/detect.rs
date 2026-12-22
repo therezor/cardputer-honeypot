@@ -48,8 +48,9 @@ struct Ports {
     seen: HashMap<u16, u64>,
     /// Not yet in the log, and not opened as a connection either.
     fresh: BTreeSet<u16>,
-    /// When the first thing not yet told came.
+    /// When the first thing not yet told came, and the latest.
     since: u64,
+    news: u64,
     last: u64,
     scanning: bool,
     tool: Option<&'static str>,
@@ -59,8 +60,9 @@ struct Ports {
 struct Asked {
     ip: Ipv4Addr,
     seen: HashMap<Ipv4Addr, u64>,
-    /// When the first thing not yet told came.
+    /// When the first thing not yet told came, and the latest.
     since: u64,
+    news: u64,
     last: u64,
     sweeping: bool,
     told: usize,
@@ -86,8 +88,8 @@ fn make_room<K: Copy + Eq + std::hash::Hash, V>(m: &mut HashMap<K, V>, last: imp
 
 /// When to say what a burst added up to: once it is quiet, or after a
 /// minute of a slow scan that never is.
-fn settled(last: u64, since: u64) -> u64 {
-    (last + QUIET).min(since + MINUTE)
+fn settled(news: u64, since: u64) -> u64 {
+    (news + QUIET).min(since + MINUTE)
 }
 
 fn within(seen: impl Iterator<Item = u64>, now: u64, span: u64) -> usize {
@@ -125,6 +127,7 @@ impl Detector {
             seen: HashMap::new(),
             fresh: BTreeSet::new(),
             since: now,
+            news: now,
             last: now,
             scanning: false,
             tool: None,
@@ -140,6 +143,7 @@ impl Detector {
             if s.fresh.is_empty() {
                 s.since = now;
             }
+            s.news = now;
             s.fresh.insert(p.port);
         }
         if s.scanning {
@@ -179,6 +183,7 @@ impl Detector {
             ip: a.ip,
             seen: HashMap::new(),
             since: now,
+            news: now,
             last: now,
             sweeping: false,
             told: 0,
@@ -189,9 +194,12 @@ impl Detector {
         if self.router != Some(a.target)
             && (s.seen.contains_key(&a.target) || s.seen.len() < ADDRESSES_MAX)
         {
-            let news = s.seen.len() <= s.told;
-            if s.seen.insert(a.target, now).is_none() && news {
-                s.since = now;
+            let first = s.seen.len() <= s.told;
+            if s.seen.insert(a.target, now).is_none() {
+                s.news = now;
+                if first {
+                    s.since = now;
+                }
             }
         }
         if !s.sweeping && within(s.seen.values().copied(), now, MINUTE) >= SWEEP {
@@ -231,8 +239,8 @@ impl Detector {
             .values()
             .filter(|s| s.sweeping && s.seen.len() > s.told);
         ports
-            .map(|s| settled(s.last, s.since))
-            .chain(asked.map(|s| settled(s.last, s.since)))
+            .map(|s| settled(s.news, s.since))
+            .chain(asked.map(|s| settled(s.news, s.since)))
             .min()
             .map(|at| at.saturating_sub(now))
     }
@@ -243,7 +251,7 @@ impl Detector {
         self.ports.retain(|_, s| s.last + FORGET > now);
         self.asked.retain(|_, s| s.last + FORGET > now);
         for (&ip, s) in &mut self.ports {
-            if s.fresh.is_empty() || settled(s.last, s.since) > now {
+            if s.fresh.is_empty() || settled(s.news, s.since) > now {
                 continue;
             }
             found.push(if s.scanning {
@@ -254,7 +262,7 @@ impl Detector {
             });
         }
         for (&mac, s) in &mut self.asked {
-            if s.sweeping && s.seen.len() > s.told && settled(s.last, s.since) <= now {
+            if s.sweeping && s.seen.len() > s.told && settled(s.news, s.since) <= now {
                 found.push(s.sweep(mac));
             }
         }
@@ -404,6 +412,19 @@ mod tests {
         }
         assert_eq!(told.len(), 2, "{told:?}");
         assert!(told[1] > 120, "{told:?}");
+    }
+
+    /// One who keeps talking to a known port doesn't hold the total back.
+    #[test]
+    fn only_new_ports_keep_a_burst_open() {
+        let mut d = Detector::default();
+        for port in 1..=40 {
+            d.probe(1000, Some(A), &probe(port));
+        }
+        for t in 1001..1009 {
+            d.probe(t, Some(A), &probe(22));
+        }
+        assert_eq!(d.tick(1000 + QUIET).len(), 1);
     }
 
     #[test]

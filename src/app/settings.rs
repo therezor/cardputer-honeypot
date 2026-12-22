@@ -132,8 +132,8 @@ impl Page for Settings {
     fn draw(&self, ui: &mut Ui) {
         let e = self.hive.engine();
         let ssh = match (e.setup.replace_ssh, e.state) {
-            (true, State::Off) => "It stops when the honeypot starts",
-            (true, _) => "Yours comes back when you stop",
+            (true, State::Off) => "Stops when you press Start",
+            (true, _) => "Yours is back when it stops",
             _ if e.problems().contains(&Problem::SshIsReal) => "Now port 22 is your own SSH",
             _ => "Your SSH works as normal",
         };

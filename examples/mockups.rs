@@ -132,6 +132,12 @@ const SCENES: &[Scene] = &[
     scene("26-menu", true, "enter\n8"),
     scene("27-help", true, "help"),
     scene("28-no-helper", false, "enter"),
+    scene("30-ssh-set", true, "7\ndown\ndown\ndown\nenter\nenter"),
+    scene(
+        "31-ssh-swapped",
+        true,
+        "enter\n7\ndown\ndown\ndown\nenter\nenter",
+    ),
     scene("29-warning-no-helper", false, "enter\n7\nenter"),
 ];
 
