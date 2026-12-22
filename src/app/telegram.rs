@@ -190,11 +190,11 @@ impl Page for Alerts {
             return;
         }
         match self.list.key(key) {
-            Some(Action::Open(1)) => {
+            Some(Action::Open(0)) => {
                 self.hive.wish(Wish::TestAlert);
                 cx.toast("Test sent");
             }
-            Some(Action::Open(2)) => cx.ask(
+            Some(Action::Open(1)) => cx.ask(
                 ASK_OFF,
                 Dialog::confirm("Disconnect Telegram?", "").yes("disconnect"),
             ),
@@ -212,8 +212,7 @@ impl Page for Alerts {
         };
         let waiting = e.outbox.len().to_string();
         let mut rows = vec![
-            Row::info("Alerts go to", &a.to).icon("smartphone"),
-            Row::link("Send a test").icon("bell"),
+            Row::info("Send a test", &a.to).icon("bell"),
             Row::link("Disconnect").icon("x").danger(),
         ];
         if !e.outbox.is_empty() {

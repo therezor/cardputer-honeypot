@@ -87,6 +87,24 @@ fn idle_it_never_wakes() {
     assert!(r.d.idle_wakes(600_000) <= 10);
 }
 
+#[test]
+fn enter_deletes_a_device_and_clears_the_log() {
+    for keys in ["5\nenter\ndelete", "5\n7"] {
+        let mut r = rig("clear");
+        let mut s = r.connect(Kind::Ftp);
+        r.say(&mut s, "USER admin\r\n");
+        drop(s);
+        r.d.pump(50);
+        r.press(keys);
+        lint(&mut r.d, "asks");
+        r.press("esc").pump(20);
+        assert_eq!(r.hive.engine().book.people().len(), 1, "{keys}");
+        r.press(keys.trim_start_matches("5\n").trim_start_matches("enter\n"));
+        r.press("enter").pump(20);
+        assert!(r.hive.engine().book.people().is_empty(), "{keys}");
+    }
+}
+
 /// The sweep goes round once for news, then the screen rests. Under another
 /// page it stays still.
 #[test]
@@ -163,6 +181,34 @@ fn new_services_change_the_decoys() {
     assert_eq!(e.setup.name, "FINANCE-DB");
     assert!(e.open_decoys().contains(&Kind::Postgres));
     assert_eq!(e.state, State::On);
+}
+
+/// Fake SSH is SSH's one switch, so Custom doesn't list it, nor lose it.
+#[test]
+fn custom_leaves_ssh_to_its_own_switch() {
+    let mut r = rig("custom");
+    r.setting(SERVICES);
+    r.press("end\nenter");
+    assert_eq!(r.d.title(), "Custom");
+    // FTP is the first row and Telnet the next.
+    r.press("home\nenter\ndown\nenter\nesc").pump(50);
+    let on = r.hive.engine().setup.custom.clone();
+    assert!(!on.contains(&Kind::Ftp) && !on.contains(&Kind::Telnet));
+    assert!(on.contains(&Kind::Ssh) && on.contains(&Kind::Web));
+}
+
+/// A warning has nothing to answer: Enter closes it, and so does Esc.
+#[test]
+fn a_warning_is_read_and_closed() {
+    let mut r = rig("warning");
+    for close in ["enter", "esc"] {
+        r.press("7\nhome\nenter");
+        assert_eq!(r.d.title(), "Warning");
+        lint(&mut r.d, "warning");
+        r.press(close);
+        assert_eq!(r.d.title(), "Settings");
+        r.press("esc");
+    }
 }
 
 #[test]

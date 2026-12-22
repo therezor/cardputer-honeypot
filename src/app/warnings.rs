@@ -3,10 +3,39 @@
 use super::Shared;
 use crate::engine::{Problem, State};
 use crate::words;
+use gh0st_app::prelude::*;
 
+#[derive(Clone)]
 pub struct Warning {
     pub title: String,
     pub more: &'static str,
+    /// Another name cures it, so Enter asks for one.
+    pub rename: bool,
+}
+
+/// One warning in full. Enter and Esc both close it.
+pub struct Read(pub Warning);
+
+impl Page for Read {
+    fn title(&self) -> &str {
+        "Warning"
+    }
+
+    fn icon(&self) -> &str {
+        "triangle-alert"
+    }
+
+    fn key(&mut self, key: Key, cx: &mut Cx) {
+        if key == Key::Enter {
+            cx.back();
+        }
+    }
+
+    fn draw(&self, ui: &mut Ui) {
+        let w = &self.0;
+        let tone = Some(Tone::Warning);
+        ui.notice(self.icon(), tone, &w.title, w.more, &[("Enter", "ok")]);
+    }
 }
 
 fn warning(p: &Problem) -> Option<Warning> {
@@ -14,6 +43,7 @@ fn warning(p: &Problem) -> Option<Warning> {
         Some(Warning {
             title: title.into(),
             more,
+            rename: matches!(p, Problem::NameTaken),
         })
     };
     match p {
@@ -29,6 +59,7 @@ fn warning(p: &Problem) -> Option<Warning> {
             Some(Warning {
                 title: format!("No fake {}", words::services(&ports)),
                 more: "Another program has its port. The rest works.",
+                rename: false,
             })
         }
         Problem::SshStayed => w(
@@ -39,7 +70,7 @@ fn warning(p: &Problem) -> Option<Warning> {
             "Your SSH is still off",
             "Turn it on in the device's Settings.",
         ),
-        Problem::NameTaken => w("The name is taken", "Another device has it. Pick another."),
+        Problem::NameTaken => w("The name is taken", "Another device has this name"),
         Problem::Telegram(why) => w("Telegram stopped", why),
     }
 }
@@ -52,6 +83,7 @@ impl Shared {
             v.push(Warning {
                 title: "Wi-Fi sleeps in the dark".into(),
                 more: "Keep it on in the device's Settings.",
+                rename: false,
             });
         }
         v
@@ -62,9 +94,9 @@ impl Shared {
 mod tests {
     use super::*;
 
-    /// A dialog holds three lines of about 28 letters.
+    /// A page holds three lines of about 28 letters.
     #[test]
-    fn every_warning_fits_its_dialog() {
+    fn every_warning_fits_its_page() {
         for p in [
             Problem::NoHelper,
             Problem::NoNetwork,

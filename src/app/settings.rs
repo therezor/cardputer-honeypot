@@ -2,14 +2,13 @@
 
 use super::disguise::Disguises;
 use super::telegram::Alerts;
-use super::warnings::Warning;
+use super::warnings::{Read, Warning};
 use super::{Shared, Wish};
 use crate::bait::{NAME_MAX, name_ok};
 use gh0st_app::prelude::*;
 
 const ASK_NAME: u32 = 1;
 const ASK_SSH: u32 = 2;
-const ASK_READ: u32 = 3;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
@@ -98,11 +97,11 @@ impl Page for Settings {
             ),
             Item::Router => self.change(|s| s.tell_router = !s.tell_router),
             _ if !open => {}
-            Item::Warning(i) => {
-                if let Some(w) = self.warnings.get(i) {
-                    cx.ask(ASK_READ, Dialog::confirm(&w.title, w.more).yes("ok"));
-                }
-            }
+            Item::Warning(i) => match self.warnings.get(i) {
+                Some(w) if w.rename => Settings::ask_name(cx, &setup.name, Some(w.more)),
+                Some(w) => cx.push(Read(w.clone())),
+                None => {}
+            },
             Item::Name => Settings::ask_name(cx, &setup.name, None),
             Item::Services => cx.push(Disguises::new(self.hive.clone())),
             Item::Telegram => cx.push(Alerts::new(self.hive.clone())),

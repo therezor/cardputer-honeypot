@@ -120,7 +120,7 @@ const SCENES: &[Scene] = &[
         true,
         "7\ndown\ndown\nenter\nconnected\nesc\nesc\n5",
     ),
-    scene("08-clear", true, "5\n8\ndown\nenter"),
+    scene("08-clear", true, "5\n7"),
     scene("09-attacker", true, "5\nenter"),
     scene("10-info", true, "5\nenter\n7"),
     scene(

@@ -72,7 +72,8 @@ hours.
 an event for its details: the time, the service, the sender's address and
 port, what was typed, the web request with its headers, how long it stayed
 and the bytes each way. **Info** says who the device is. **Export** saves it
-all as a text file. With a bot, **Send** sends it to your Telegram.
+all as a text file, and **Clear** empties the log. With a bot, **Send**
+sends it to your Telegram.
 
 ## Telegram
 

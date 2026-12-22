@@ -149,7 +149,8 @@ impl Setup {
             let on: Vec<&str> = list.split(',').collect();
             Kind::ALL
                 .into_iter()
-                .filter(|k| on.contains(&k.key()))
+                // Fake SSH alone says whether SSH is faked.
+                .filter(|k| *k == Kind::Ssh || on.contains(&k.key()))
                 .collect()
         });
         let name = s.get_str(NAME).filter(|n| name_ok(n));

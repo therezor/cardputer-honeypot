@@ -61,6 +61,8 @@ impl Page for Attacker {
     }
 
     fn commands(&self, c: &mut Commands) {
+        let trusted = self.person().is_some_and(|p| p.trusted);
+        c.add(Command::toggle(TRUST, "Trust", trusted).chip(5, "check", "Trust"));
         c.add(
             Command::action(NAME, "Name")
                 .chip(6, "pencil", "Name")
@@ -72,11 +74,6 @@ impl Page for Attacker {
                 .opens(),
         );
         c.add(Command::action(DELETE, "Delete").keys("Del").opens());
-    }
-
-    fn bars(&self) -> Bars {
-        let trusted = self.person().is_some_and(|p| p.trusted);
-        Bars::top().chip(5, Chip::new("check", "Trust").on(trusted).runs(TRUST))
     }
 
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
@@ -115,7 +112,6 @@ impl Page for Attacker {
                 ASK_DELETE,
                 Dialog::confirm("Delete this device?", "")
                     .danger()
-                    .hold()
                     .yes("delete"),
             ),
             _ => {}

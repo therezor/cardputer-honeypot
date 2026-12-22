@@ -61,20 +61,23 @@ impl Page for Log {
         if self.empty() {
             return;
         }
-        let bot = self.hive.engine().account.is_some();
         c.add(
             Command::action(EXPORT, "Export to a file")
-                .chip(if bot { 5 } else { 6 }, "download", "Export")
+                .chip(5, "download", "Export")
                 .opens(),
         );
-        if bot {
+        if self.hive.engine().account.is_some() {
             c.add(
                 Command::action(SEND, "Send to Telegram")
-                    .chip(7, "smartphone", "Send")
+                    .chip(6, "smartphone", "Send")
                     .opens(),
             );
         }
-        c.add(Command::action(CLEAR, "Clear").opens());
+        c.add(
+            Command::action(CLEAR, "Clear")
+                .chip(7, "trash-2", "Clear")
+                .opens(),
+        );
     }
 
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
@@ -85,7 +88,6 @@ impl Page for Log {
                 ASK_CLEAR,
                 Dialog::confirm("Clear the whole log?", "")
                     .danger()
-                    .hold()
                     .yes("clear"),
             ),
             _ => {}

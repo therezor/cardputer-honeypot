@@ -70,7 +70,8 @@ impl Page for Disguises {
     }
 }
 
-/// Custom's switches, one a decoy.
+/// Custom's switches, one a decoy. SSH isn't here: Fake SSH in Settings is
+/// its one switch.
 struct Decoys {
     hive: Shared,
     list: List,
@@ -88,6 +89,10 @@ impl Decoys {
     }
 }
 
+fn choices() -> impl Iterator<Item = Kind> {
+    Kind::ALL.into_iter().filter(|k| *k != Kind::Ssh)
+}
+
 impl Page for Decoys {
     fn title(&self) -> &str {
         "Custom"
@@ -99,12 +104,12 @@ impl Page for Decoys {
 
     fn key(&mut self, key: Key, _: &mut Cx) {
         if let Some(Action::Open(i) | Action::Change(i, _)) = self.list.key(key)
-            && let Some(k) = Kind::ALL.get(i)
+            && let Some(k) = choices().nth(i)
         {
-            if self.on.contains(k) {
-                self.on.retain(|o| o != k);
+            if self.on.contains(&k) {
+                self.on.retain(|o| *o != k);
             } else {
-                self.on.push(*k);
+                self.on.push(k);
                 self.on.sort();
             }
         }
@@ -119,9 +124,8 @@ impl Page for Decoys {
     }
 
     fn draw(&self, ui: &mut Ui) {
-        let rows: Vec<Row> = Kind::ALL
-            .iter()
-            .map(|k| Row::toggle(k.name(), self.on.contains(k)))
+        let rows: Vec<Row> = choices()
+            .map(|k| Row::toggle(k.name(), self.on.contains(&k)))
             .collect();
         ui.list(&self.list, &rows);
     }

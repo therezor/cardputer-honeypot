@@ -81,6 +81,15 @@ fn telegram_pairs_sends_and_recovers() {
     let sent = std::fs::read_to_string(&log).unwrap();
     assert!(sent.contains("text=🍯 This is a test"), "{sent}");
     lint(&mut r.d, "connected");
+    // The first row sends another test.
+    let tests = |log: &Path| {
+        let sent = std::fs::read_to_string(log).unwrap();
+        sent.matches("This is a test").count()
+    };
+    let before = tests(&log);
+    r.press("home\nenter").pump(50);
+    r.d.jobs(2000);
+    assert_eq!(tests(&log), before + 1);
     r.press("esc\nesc");
 
     // Offline, an alert waits, then goes.
