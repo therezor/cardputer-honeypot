@@ -148,7 +148,12 @@ impl Page for Log {
             .zip(&text)
             .map(|(p, (title, note, time))| {
                 let row = Row::link(title).value(time).note(note).icon(face(p));
-                if p.suspicious() { row } else { row.dim() }
+                // Red is a suspect and grey a passer-by, as on the radar.
+                if p.suspicious() {
+                    row.danger()
+                } else {
+                    row.dim()
+                }
             })
             .collect();
         ui.list(&self.list, &rows);

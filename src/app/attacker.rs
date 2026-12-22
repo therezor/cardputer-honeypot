@@ -4,6 +4,7 @@ use super::{Shared, Wish, fields};
 use crate::book::Person;
 use crate::event::{Event, Weight};
 use crate::{when, words};
+use gh0st_app::gfx::widgets::Visual;
 use gh0st_app::prelude::*;
 use std::cell::{Cell, RefCell};
 
@@ -91,12 +92,25 @@ impl Page for Attacker {
                     .value(p.name.as_deref().unwrap_or_default())
                     .yes("save"),
             ),
-            INFO => cx.push(Fields {
-                title: "Info",
-                icon: "info",
-                all: words::facts(&p, when::day),
-                scroll: Scroll::new(),
-            }),
+            INFO => {
+                let tag = if p.trusted {
+                    Some(("Trusted", Tone::Ok))
+                } else {
+                    p.suspicious().then_some(("Suspect", Tone::Critical))
+                };
+                let mut all = words::facts(&p, when::day);
+                all.retain(|(k, _)| *k != "Address");
+                cx.push(Fields {
+                    title: "Info",
+                    icon: super::log::face(&p),
+                    head: p.title(),
+                    meta: p.ip.clone(),
+                    tone: tag.map(|(_, tone)| tone),
+                    tag,
+                    all,
+                    scroll: Scroll::new(),
+                })
+            }
             DELETE => cx.ask(
                 ASK_DELETE,
                 Dialog::confirm("Delete this device?", "")
@@ -129,12 +143,16 @@ impl Page for Attacker {
         if let Some(Action::Open(i)) = self.list.key(key)
             && let Some(e) = self.events.borrow().get(i)
         {
-            let mut all = vec![("Time", when::full(e.at))];
-            all.extend(words::details(e));
+            let (icon, head) = words::event(e);
+            let alarm = e.what.weight() == Weight::Alarm;
             cx.push(Fields {
                 title: words::kind(e),
-                icon: words::event(e).0,
-                all,
+                icon,
+                head,
+                meta: when::full(e.at),
+                tone: alarm.then_some(Tone::Critical),
+                tag: None,
+                all: words::details(e),
                 scroll: Scroll::new(),
             });
         }
@@ -167,7 +185,7 @@ impl Page for Attacker {
             .map(|(e, ((icon, line), time))| {
                 let row = Row::info(line, time).icon(icon);
                 match e.what.weight() {
-                    Weight::Alarm => row,
+                    Weight::Alarm => row.danger(),
                     Weight::Look => row.dim(),
                 }
             })
@@ -176,10 +194,15 @@ impl Page for Attacker {
     }
 }
 
-/// Facts in two columns, about an event or a device.
+/// An event or a device: what it is on top, then the facts in two columns.
 struct Fields {
     title: &'static str,
     icon: &'static str,
+    head: String,
+    meta: String,
+    /// The badge's colour. None is a quiet one.
+    tone: Option<Tone>,
+    tag: Option<(&'static str, Tone)>,
     all: Vec<(&'static str, String)>,
     scroll: Scroll,
 }
@@ -198,6 +221,17 @@ impl Page for Fields {
     }
 
     fn draw(&self, ui: &mut Ui) {
+        let t = *ui.theme();
+        let tint = self.tone.map_or(t.c.muted, |tone| t.c.tone(tone));
+        let icon = self.icon;
+        let mut head = Header::new(&self.head)
+            .picture(Visual::Badge { icon, tint })
+            .meta(&self.meta);
+        if let Some((word, tone)) = self.tag {
+            head = head.tag(word, tone);
+        }
+        ui.header(&head);
+        ui.space(t.m.block_gap);
         fields(ui, &self.scroll, &self.all);
     }
 }

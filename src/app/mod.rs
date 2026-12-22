@@ -8,6 +8,7 @@ mod export;
 mod home;
 mod log;
 mod phone;
+mod radar;
 mod settings;
 mod telegram;
 mod warnings;

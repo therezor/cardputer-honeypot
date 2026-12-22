@@ -1,13 +1,14 @@
 //! The first page: a dashboard, and the owner of all the engine runs.
 
 use super::log::Log;
+use super::radar::{Dot, Radar};
 use super::settings::Settings;
 use super::{Shared, Wish};
-use crate::book::SLOTS;
+use crate::book::{Person, SLOTS};
 use crate::engine::State;
 use crate::telegram::{Account, SECRET, SECRET_LABEL};
 use crate::words;
-use gh0st_app::gfx::{Color, Rect, Theme, color, icon};
+use gh0st_app::gfx::{Rect, Theme};
 use gh0st_app::prelude::*;
 use gh0st_app::secret::{Keyring, Lookup};
 
@@ -24,7 +25,22 @@ pub struct Home {
     keyring_watch: Option<Watch>,
     prompt: Option<String>,
     bell: Option<Watch>,
+    radar: Radar,
+    /// The sweep on its way round, and how far.
+    turn: Option<(Timer, u32)>,
+    /// The alarms counted when it last went round.
+    seen: u32,
+    front: bool,
+    /// Another page is over this one.
+    under: bool,
+    moves: bool,
 }
+
+/// The sweep goes round once when there is news, then rests: a still screen
+/// must not wake the device.
+const FRAME_MS: u64 = 33;
+const FRAMES: u32 = 42;
+const ANIMATIONS: &str = "gh0st.animations";
 
 impl Home {
     pub fn new(hive: Shared) -> Home {
@@ -34,6 +50,12 @@ impl Home {
             keyring_watch: None,
             prompt: None,
             bell: None,
+            radar: Radar::default(),
+            turn: None,
+            seen: 0,
+            front: true,
+            under: false,
+            moves: true,
         }
     }
 
@@ -45,10 +67,34 @@ impl Home {
         } else {
             e.stop(cx)
         }
+        drop(e);
         cx.settings().set_bool(ON, on);
+        if on { self.sweep(cx) } else { self.rest(cx) }
+    }
+
+    fn sweep(&mut self, cx: &mut Cx) {
+        if self.turn.is_none() && self.front && !self.under && self.moves {
+            self.turn = Some((cx.every(FRAME_MS), 0));
+        }
+    }
+
+    fn rest(&mut self, cx: &mut Cx) {
+        if let Some((timer, _)) = self.turn.take() {
+            cx.cancel(timer);
+        }
+    }
+
+    /// Goes round once if someone did something since the last time.
+    fn news(&mut self, cx: &mut Cx) {
+        let seen = self.hive.engine().book.recorded;
+        if seen != self.seen {
+            self.seen = seen;
+            self.sweep(cx);
+        }
     }
 
     fn read_config(&mut self, cx: &mut Cx) {
+        self.moves = cx.settings().get_bool(ANIMATIONS).unwrap_or(true);
         let sleeps = cx.settings().get_int("gh0st.dark.wifi_off").is_some();
         self.hive.0.wifi_sleeps.set(sleeps);
     }
@@ -163,6 +209,7 @@ impl Page for Home {
         self.read_account(cx);
         if cx.settings().get_bool(ON).unwrap_or(false) {
             self.hive.engine_mut().start(cx);
+            self.sweep(cx);
         }
     }
 
@@ -171,8 +218,11 @@ impl Page for Home {
     }
 
     fn front(&mut self, front: bool, cx: &mut Cx) {
+        self.front = front;
         if front {
             self.read_config(cx);
+        } else {
+            self.rest(cx);
         }
     }
 
@@ -189,11 +239,23 @@ impl Page for Home {
             self.keyring_ready(cx);
         } else {
             self.hive.engine_mut().ready(w, cx);
+            self.news(cx);
         }
     }
 
     fn timer(&mut self, t: Timer, cx: &mut Cx) {
-        self.hive.engine_mut().timer(t, cx);
+        match &mut self.turn {
+            Some((timer, frame)) if *timer == t => {
+                *frame += 1;
+                if *frame >= FRAMES {
+                    self.rest(cx);
+                }
+            }
+            _ => {
+                self.hive.engine_mut().timer(t, cx);
+                self.news(cx);
+            }
+        }
     }
 
     fn job(&mut self, j: Job, e: JobEvent, cx: &mut Cx) {
@@ -214,7 +276,15 @@ impl Page for Home {
         );
     }
 
+    fn uncovered(&mut self, _: &mut Cx) {
+        self.under = false;
+    }
+
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
+        if id != POWER {
+            self.under = true;
+            self.rest(cx);
+        }
         match id {
             POWER => self.power(cx),
             LOG => cx.push(Log::new(self.hive.clone())),
@@ -230,70 +300,66 @@ impl Page for Home {
         }
     }
 
-    fn pointer(&mut self, e: &Pointer, cx: &mut Cx) -> bool {
-        let hit = e.kind == PointerKind::Press && e.target == Some(Target::Raw(POWER));
-        if hit {
-            self.power(cx);
-        }
-        hit
-    }
-
     fn draw(&self, ui: &mut Ui) {
         let e = self.hive.engine();
         let t = *ui.theme();
         let all = ui.rest();
-        if e.state == State::Off {
-            return self.off(ui, all);
-        }
         let (x, w) = (all.x + t.m.margin, all.w - 2 * t.m.margin);
-        let gap = t.m.gap;
-        let hero = Rect::new(x, all.y, w, t.m.head_h + t.m.note_h);
-        self.hero(ui, hero);
-
-        let tiles = Rect::new(x, hero.bottom() + gap, w, t.m.head_h + t.m.note_h + gap);
-        let count = |f: fn(&crate::book::Person) -> u32| -> u32 {
-            e.book.people().iter().map(f).fold(0, u32::saturating_add)
-        };
-        let suspects = e.suspicious() as u32;
-        let numbers = [
-            (
-                suspects,
-                "Suspects",
-                if suspects > 0 { t.c.critical } else { t.c.fg },
-            ),
-            (count(|p| p.did.logins), "Logins", t.c.fg),
-            (
-                count(|p| u32::from(p.did.scanned > 1 || p.did.swept > 0)),
-                "Scans",
-                t.c.fg,
-            ),
-        ];
-        let each = (w - 2 * gap) / 3;
-        for (i, (n, label, ink)) in (0..).zip(numbers) {
-            let r = Rect::new(tiles.x + i * (each + gap), tiles.y, each, tiles.h);
-            let ink = if n == 0 { t.c.muted } else { ink };
-            tile(ui, &t, r, &words::short_count(n), label, ink);
-        }
-
-        let left = all.bottom() - tiles.bottom() - gap;
-        let graph = Rect::new(x, tiles.bottom() + gap, w, left.min(w / 6));
-        activity(ui, &t, graph, &e.book.activity(e.now().wall));
-
+        let people = e.book.by_interest();
+        let side = (all.h - t.m.gap).min(w * 2 / 5);
         // A larger screen has room for who came last.
         let line = t.m.line_h;
-        let fit = (all.bottom() - graph.bottom() - gap) / line - 2;
-        let people = e.book.by_interest();
-        if fit > 0 && !people.is_empty() {
-            let rest = Rect::new(all.x, graph.bottom() + gap, all.w, (fit + 2) * line);
-            ui.region(rest, |ui| {
+        let left = all.h - side - 3 * t.m.gap;
+        let shown = if e.state == State::Off || left < 3 * line {
+            0
+        } else {
+            (left / line - 2).min(people.len() as i32)
+        };
+        let below = if shown > 0 { left } else { 0 };
+        let y = all.y + (all.h - side - below) / 2;
+
+        let suspects = e.suspicious() as u32;
+        let ink = match (e.state, suspects) {
+            (State::Off, _) => t.c.muted,
+            (State::Starting, _) => t.c.info,
+            (State::On, 0) if self.hive.warnings().is_empty() => t.c.accent,
+            (State::On, 0) => t.c.warning,
+            (State::On, _) => t.c.critical,
+        };
+        let now = e.now().wall;
+        let dots: Vec<Dot> = people
+            .iter()
+            .filter(|_| e.state != State::Off)
+            .take(DOTS)
+            .map(|p| dot(p, now))
+            .collect();
+        let gap = 2 * t.m.pad;
+        // Centred on a wide screen, not stretched over it.
+        let wide = w.min(side + gap + BESIDE_MAX);
+        let radar = Rect::new(x + (w - wide) / 2, y, side, side);
+        let turn = self
+            .turn
+            .map_or(0.0, |(_, f)| ease(f as f32 / FRAMES as f32));
+        let sweep = (e.state != State::Off).then_some(turn);
+        if sweep.is_none() {
+            ui.hit(radar, Target::Command(POWER));
+        }
+        self.radar.draw(ui.canvas(), &t, radar, ink, sweep, &dots);
+
+        let beside = Rect::new(radar.right() + gap, y, wide - side - gap, side);
+        self.beside(ui, beside);
+
+        if shown > 0 {
+            let r = Rect::new(all.x, radar.bottom() + 2 * t.m.gap, all.w, below);
+            ui.region(r, |ui| {
                 ui.section("Latest");
-                for p in people.iter().take(fit as usize) {
+                for p in people.iter().take(shown as usize) {
                     let r = ui.take(line);
                     let base = r.y + (line + t.f.small.cap()) / 2;
                     let half = w / 2;
                     let c = ui.canvas();
                     t.f.small
-                        .draw_elided(c, x, base, &p.title(), half - gap, t.c.fg);
+                        .draw_elided(c, x, base, &p.title(), half - t.m.gap, t.c.fg);
                     let did = words::short(p);
                     t.f.small
                         .draw_elided(c, x + half, base, &did, half, t.c.muted);
@@ -303,119 +369,128 @@ impl Page for Home {
     }
 }
 
-impl Home {
-    /// Not watching: one button to start, and what the log still holds.
-    fn off(&self, ui: &mut Ui, all: Rect) {
-        let t = *ui.theme();
-        let suspects = self.hive.engine().suspicious() as u32;
-        let head = t.m.head_h + t.m.note_h;
-        let (gap, foot) = (t.m.pad, if suspects > 0 { t.m.line_h } else { 0 });
-        let h = 2 * head + gap + if foot > 0 { gap + foot } else { 0 };
-        // On a large screen it stays as wide as a hand-held one.
-        let w = (all.w - 2 * t.m.margin).min(8 * head);
-        let (x, y) = (all.x + (all.w - w) / 2, all.y + (all.h - h) / 2);
-        self.hero(ui, Rect::new(x, y, w, head));
+/// The widest the words beside the radar get.
+const BESIDE_MAX: i32 = 240;
 
-        let button = Rect::new(x, y + head + gap, w, head);
-        let (f, label) = (t.f.title, "Start watching");
-        let size = icon::IconSize::Bar;
-        let c = ui.canvas();
-        c.pane(button, t.m.radius_large, t.c.accent);
-        let mut at = button.x + 2 * t.m.pad;
-        let top = button.y + (head - size as i32) / 2;
-        icon::draw(c, "play", size, at, top, t.c.accent_fg);
-        at += size as i32 + t.m.pad;
-        let base = button.y + (head + f.cap()) / 2;
-        f.draw(c, at, base, label, t.c.accent_fg);
-        let key = t.f.small_bold.measure("Enter") + 10;
-        let at = button.right() - 2 * t.m.pad - key;
-        ui.pills(at, button.y + (head - t.m.pill_h) / 2, "Enter");
-        ui.hit(button, Target::Raw(POWER));
+/// Dots on the radar, at most.
+const DOTS: usize = 24;
 
-        if foot > 0 {
-            let s = words::count(suspects, "suspect", "suspects") + " in the log";
-            let at = x + (w - t.f.small.measure(&s)) / 2;
-            let base = button.bottom() + gap + (foot + t.f.small.cap()) / 2;
-            t.f.small.draw(ui.canvas(), at, base, &s, t.c.critical);
-        }
-    }
+/// Quick at first, then it settles.
+fn ease(at: f32) -> f32 {
+    1.0 - (1.0 - at).powi(2)
+}
 
-    /// The state in one glance: a shield, what is so, and where.
-    fn hero(&self, ui: &mut Ui, r: Rect) {
-        let e = self.hive.engine();
-        let t = *ui.theme();
-        let suspects = e.suspicious() as u32;
-        let warning = self.hive.warnings().into_iter().next();
-        let place = match e.net.ip {
-            Some(ip) => format!("{}  {ip}", e.setup.name),
-            None => e.setup.name.clone(),
-        };
-        let (title, tone) = match (e.state, suspects) {
-            (State::Off, _) => ("Not watching".to_string(), None),
-            (State::Starting, _) => ("Starting".into(), Some(Tone::Info)),
-            (State::On, 0) => {
-                let blind = warning.is_some();
-                let tone = if blind { Tone::Warning } else { Tone::Ok };
-                ("All quiet".into(), Some(tone))
-            }
-            (State::On, n) => (words::count(n, "suspect", "suspects"), Some(Tone::Critical)),
-        };
-        let (line, ink) = match warning {
-            Some(w) if e.state == State::On => (w.title, t.c.warning),
-            _ if e.state == State::Off => (format!("Poses as {}", e.setup.name), t.c.muted),
-            _ => match e.book.by_interest().first() {
-                Some(p) if suspects > 0 => (p.title(), t.c.muted),
-                _ => (place, t.c.muted),
-            },
-        };
-        let ring = tone.map_or(t.c.muted, |tone| t.c.tone(tone));
-        let c = ui.canvas();
-        let size = r.h;
-        c.round_rect(
-            Rect::new(r.x, r.y, size, size),
-            t.m.radius_large,
-            color::mix(t.c.bg, ring, 48),
-        );
-        let at = (size - icon::IconSize::Medium as i32) / 2;
-        icon::draw(
-            c,
-            "shield",
-            icon::IconSize::Medium,
-            r.x + at,
-            r.y + at,
-            ring,
-        );
-        let (tx, tw) = (r.x + size + t.m.pad, r.w - size - t.m.pad);
-        let half = r.h / 2;
-        let base = |y: i32, h: i32, cap: i32| y + (h + cap) / 2;
-        t.f.title
-            .draw_elided(c, tx, base(r.y, half, t.f.title.cap()), &title, tw, t.c.fg);
-        let base = base(r.y + half, half, t.f.small.cap());
-        t.f.small.draw_elided(c, tx, base, &line, tw, ink);
+fn dot(p: &Person, now: u64) -> Dot {
+    // FNV-1a: a device keeps its place from one day to the next.
+    let hash = p.key.bytes().fold(0x811c_9dc5_u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    Dot {
+        turn: (hash >> 16) as f32 / 65536.0,
+        age: now.saturating_sub(p.last) as f32 / 86400.0,
+        alarm: p.suspicious(),
     }
 }
 
-fn tile(ui: &mut Ui, t: &Theme, r: Rect, number: &str, label: &str, ink: Color) {
-    let c = ui.canvas();
-    c.pane(r, t.m.radius, t.c.surface);
-    let centre = |f: &gh0st_app::gfx::Font, s: &str| r.x + (r.w - f.measure(s)) / 2;
-    let mid = r.y + t.m.head_h;
-    let base = r.y + (t.m.head_h + t.f.title.cap()) / 2 + t.m.gap / 2;
-    t.f.title
-        .draw(c, centre(&t.f.title, number), base, number, ink);
-    let base = mid + (r.bottom() - mid + t.f.small.cap()) / 2;
-    t.f.small
-        .draw(c, centre(&t.f.small, label), base, label, t.c.muted);
+impl Home {
+    /// What is so, in a few words, centred beside the radar.
+    fn beside(&self, ui: &mut Ui, r: Rect) {
+        let e = self.hive.engine();
+        let t = *ui.theme();
+        let (big, small, line) = (t.f.big, t.f.small, t.m.line_h);
+        let suspects = e.suspicious() as u32;
+        let title = match (e.state, suspects) {
+            (State::Off, _) => "Not watching".to_string(),
+            (State::Starting, _) => "Starting".into(),
+            (State::On, 0) => "All quiet".into(),
+            (State::On, n) => words::count(n, "suspect", "suspects"),
+        };
+        let font = if big.measure(&title) <= r.w {
+            big
+        } else {
+            t.f.title
+        };
+
+        let count = |f: fn(&Person) -> u32| -> u32 {
+            e.book.people().iter().map(f).fold(0, u32::saturating_add)
+        };
+        let mut lines = Vec::new();
+        let warning = self.hive.warnings().into_iter().next();
+        match e.state {
+            State::Off => {
+                lines.push((e.setup.name.clone(), t.c.muted));
+                if suspects > 0 {
+                    let n = words::count(suspects, "suspect", "suspects");
+                    lines.push((n + " in the log", t.c.critical));
+                }
+            }
+            _ if suspects > 0 => {
+                let latest = e.book.by_interest().first().map(|p| p.title());
+                lines.push((latest.unwrap_or_default(), t.c.fg));
+                let logins = count(|p| p.did.logins);
+                let scans = count(|p| u32::from(p.did.scanned > 1 || p.did.swept > 0));
+                let mut did = Vec::new();
+                if logins > 0 {
+                    did.push(words::count(logins, "login", "logins"));
+                }
+                if scans > 0 {
+                    did.push(words::count(scans, "scan", "scans"));
+                }
+                if !did.is_empty() {
+                    lines.push((did.join(", "), t.c.muted));
+                }
+            }
+            _ => {
+                lines.push((e.setup.name.clone(), t.c.fg));
+                if let Some(ip) = e.net.ip {
+                    lines.push((ip.to_string(), t.c.muted));
+                }
+            }
+        }
+        if let Some(w) = warning.filter(|_| e.state == State::On) {
+            lines.truncate(1);
+            lines.push((w.title, t.c.warning));
+        }
+
+        let day = e.book.activity(e.now().wall);
+        let busy = e.state != State::Off && day.iter().any(|&(a, b)| a + b > 0);
+        let (gap, graph) = (t.m.pad, 2 * t.m.pill_h);
+        let head = font.cap() + gap;
+        let foot = match e.state {
+            State::Off => gap + t.m.pill_h,
+            _ if busy => gap + graph,
+            _ => 0,
+        };
+        let h = head + lines.len() as i32 * line + foot;
+        let mut y = r.y + (r.h - h) / 2;
+        let c = ui.canvas();
+        font.draw_elided(c, r.x, y + font.cap(), &title, r.w, t.c.fg);
+        y += head;
+        for (s, ink) in &lines {
+            let base = y + (line + small.cap()) / 2;
+            small.draw_elided(c, r.x, base, s, r.w, *ink);
+            y += line;
+        }
+        y += gap;
+        if e.state == State::Off {
+            // The row centres itself, so give it only its own width.
+            let word = "start";
+            let key = t.f.small_bold.measure("Enter") + 10 + 4;
+            let w = key + small.measure(word);
+            let row = Rect::new(r.x, y - t.m.margin_v, w, r.bottom() - y);
+            ui.region(row, |ui| {
+                ui.keys(&[KeyHint::new("Enter", word).runs(POWER)]);
+            });
+        } else if busy {
+            activity(ui, &t, Rect::new(r.x, y, r.w, graph), &day);
+        }
+    }
 }
 
 /// A day in half hours, now at the right. Alarms stand on top of looks.
 fn activity(ui: &mut Ui, t: &Theme, r: Rect, day: &[(u32, u32); SLOTS]) {
     let c = ui.canvas();
-    let label = "24 h";
-    let base = r.y + (r.h + t.f.small.cap()) / 2;
-    t.f.small.draw(c, r.x, base, label, t.c.muted);
-    let x = r.x + t.f.small.measure(label) + t.m.pad;
-    let at = |i: i32| x + i * (r.right() - x + 1) / SLOTS as i32;
+    let at = |i: i32| r.x + i * (r.w + 1) / SLOTS as i32;
     // One login beside a thousand must still show, so the scale is a log.
     let high = |n: u32| f64::from(n).ln_1p();
     let top = day

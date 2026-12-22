@@ -148,6 +148,8 @@ pub struct Book {
     /// Looks and alarms by half hour.
     activity: BTreeMap<u64, (u32, u32)>,
     dirty: bool,
+    /// Events since the app opened, so a page can tell there is news.
+    pub recorded: u32,
 }
 
 /// The dashboard's graph: a day in half hours.
@@ -163,6 +165,7 @@ impl Book {
             waiting: HashMap::new(),
             pace: HashMap::new(),
             dirty: false,
+            recorded: 0,
         }
     }
 
@@ -260,6 +263,7 @@ impl Book {
             return;
         };
         p.add(e);
+        self.recorded = self.recorded.wrapping_add(1);
         let alarm = e.what.weight() == Weight::Alarm && !p.trusted;
         self.count(e.at, alarm);
         self.dirty = true;

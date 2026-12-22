@@ -175,7 +175,7 @@ pub fn event(e: &Event) -> (&'static str, String) {
             ("search", format!("Scanned {}{tool}", list(ports, *count)))
         }
         What::Sweep { addresses, .. } => (
-            "radar",
+            "network",
             format!("Searched {}", count(*addresses, "address", "addresses")),
         ),
         What::Impostor { router, now, .. } => (

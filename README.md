@@ -10,7 +10,7 @@
 ![Platform](https://img.shields.io/badge/CardputerZero-Gh0st%20OS-1f2430)
 ![SDK](https://img.shields.io/badge/SDK-v1-1f2430)
 
-<img src="store/home.png" width="480" alt="The dashboard: one suspicious device">
+<img src="store/home.png" width="480" alt="The radar: one suspicious device">
 
 </div>
 
@@ -61,11 +61,14 @@ scp cardputer-honeypot_*_arm64.deb <user>@<device>:
 ssh -t <user>@<device> sudo apt install ./cardputer-honeypot_*_arm64.deb
 ```
 
-Open Honeypot and press **Enter** to start, **Stop** to end. It keeps watching behind other
-apps and in the dark. Closing it stops it.
+Open Honeypot and press **Enter** to start, **Stop** to end. It keeps
+watching behind other apps and in the dark. Closing it stops it.
 
-While it watches, a dashboard counts suspects, logins and scans, with the last 24 hours
-below. **Log** lists every device that came by. Open one for its events, and
+A dot on the radar is a device that came by: the closer to the middle, the
+more recent its visit. Suspects are red. The bars below are the last 24
+hours.
+
+**Log** lists every device that came by. Open one for its events, and
 an event for its details: the time, the service, the sender's address and
 port, what was typed, the web request with its headers, how long it stayed
 and the bytes each way. **Info** says who the device is. **Export** saves it

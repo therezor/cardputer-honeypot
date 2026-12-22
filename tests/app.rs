@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{NAME, SERVICES, fresh, lint, rig};
+use common::{NAME, Rig, SERVICES, fresh, lint, rig};
 use honeypot::decoy::Kind;
 use honeypot::engine::State;
 use honeypot::packet::{Packet, Probe, SYN};
@@ -85,6 +85,27 @@ fn idle_it_never_wakes() {
     r.pass(5);
     // The clock's own minute is the SDK's.
     assert!(r.d.idle_wakes(600_000) <= 10);
+}
+
+/// The sweep goes round once for news, then the screen rests. Under another
+/// page it stays still.
+#[test]
+fn news_moves_the_radar_once() {
+    let mut r = rig("sweep");
+    r.pass(5);
+    let frames = |r: &mut Rig| {
+        let before = r.d.frames();
+        r.d.wait(3000);
+        r.d.frames() - before
+    };
+    assert!(frames(&mut r) < 4);
+    let mut s = r.connect(Kind::Ftp);
+    r.say(&mut s, "USER admin\r\n");
+    assert!(frames(&mut r) > 20);
+    assert!(frames(&mut r) < 4);
+    r.press("5");
+    r.say(&mut s, "PASS s3cret\r\n");
+    assert!(frames(&mut r) < 4);
 }
 
 #[test]

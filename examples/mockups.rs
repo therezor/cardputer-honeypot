@@ -112,6 +112,7 @@ const SCENES: &[Scene] = &[
     scene("02-quiet", false, "enter"),
     scene("03-attacked", true, "enter"),
     scene("04-off-with-log", true, ""),
+    scene("04-sweep", true, "enter\nmid"),
     scene("05-log", true, "5"),
     scene("06-log-empty", false, "5"),
     scene(
@@ -151,6 +152,8 @@ const SCENES: &[Scene] = &[
     scene("41-help", true, "help"),
     scene("42-no-helper", false, "enter"),
     scene("43-settings-warning", false, "enter\n7"),
+    scene("50-paper-off", true, "palette Paper"),
+    scene("51-paper-on", true, "enter\npalette Paper"),
     scene("44-warning", false, "enter\n7\nenter"),
 ];
 
@@ -192,6 +195,14 @@ fn build(scene: &Scene, (w, h): (i32, i32), root: &Path) -> Driver {
                 to: "Sam".into(),
             });
             d.pump(20).wait(10_000);
+            continue;
+        }
+        if let Some(name) = k.strip_prefix("palette ") {
+            d.palette(name);
+            continue;
+        }
+        if k == "mid" {
+            d.wait(400);
             continue;
         }
         if k == "token" {
