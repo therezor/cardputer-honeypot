@@ -201,13 +201,12 @@ impl Page for Home {
     }
 
     fn commands(&self, c: &mut Commands) {
-        // Always on 5: a button that moves gets pressed by mistake.
-        c.add(if self.hive.engine().state == State::Off {
-            Command::action(POWER, "Start").chip(5, "play", "Start")
-        } else {
-            Command::action(POWER, "Stop").chip(5, "square", "Stop")
-        });
-        c.add(Command::action(LOG, "Log").chip(6, "list", "Log").opens());
+        // Log and Settings never move: a button that does gets pressed by
+        // mistake. Off, the page's own button starts it.
+        c.add(Command::action(LOG, "Log").chip(5, "list", "Log").opens());
+        if self.hive.engine().state != State::Off {
+            c.add(Command::action(POWER, "Stop").chip(6, "square", "Stop"));
+        }
         c.add(
             Command::action(SETTINGS, "Settings")
                 .chip(7, "settings", "Settings")
@@ -243,6 +242,9 @@ impl Page for Home {
         let e = self.hive.engine();
         let t = *ui.theme();
         let all = ui.rest();
+        if e.state == State::Off {
+            return self.off(ui, all);
+        }
         let (x, w) = (all.x + t.m.margin, all.w - 2 * t.m.margin);
         let gap = t.m.gap;
         let hero = Rect::new(x, all.y, w, t.m.head_h + t.m.note_h);
@@ -302,6 +304,42 @@ impl Page for Home {
 }
 
 impl Home {
+    /// Not watching: one button to start, and what the log still holds.
+    fn off(&self, ui: &mut Ui, all: Rect) {
+        let t = *ui.theme();
+        let suspects = self.hive.engine().suspicious() as u32;
+        let head = t.m.head_h + t.m.note_h;
+        let (gap, foot) = (t.m.pad, if suspects > 0 { t.m.line_h } else { 0 });
+        let h = 2 * head + gap + if foot > 0 { gap + foot } else { 0 };
+        // On a large screen it stays as wide as a hand-held one.
+        let w = (all.w - 2 * t.m.margin).min(8 * head);
+        let (x, y) = (all.x + (all.w - w) / 2, all.y + (all.h - h) / 2);
+        self.hero(ui, Rect::new(x, y, w, head));
+
+        let button = Rect::new(x, y + head + gap, w, head);
+        let (f, label) = (t.f.title, "Start watching");
+        let size = icon::IconSize::Bar;
+        let c = ui.canvas();
+        c.pane(button, t.m.radius_large, t.c.accent);
+        let mut at = button.x + 2 * t.m.pad;
+        let top = button.y + (head - size as i32) / 2;
+        icon::draw(c, "play", size, at, top, t.c.accent_fg);
+        at += size as i32 + t.m.pad;
+        let base = button.y + (head + f.cap()) / 2;
+        f.draw(c, at, base, label, t.c.accent_fg);
+        let key = t.f.small_bold.measure("Enter") + 10;
+        let at = button.right() - 2 * t.m.pad - key;
+        ui.pills(at, button.y + (head - t.m.pill_h) / 2, "Enter");
+        ui.hit(button, Target::Raw(POWER));
+
+        if foot > 0 {
+            let s = words::count(suspects, "suspect", "suspects") + " in the log";
+            let at = x + (w - t.f.small.measure(&s)) / 2;
+            let base = button.bottom() + gap + (foot + t.f.small.cap()) / 2;
+            t.f.small.draw(ui.canvas(), at, base, &s, t.c.critical);
+        }
+    }
+
     /// The state in one glance: a shield, what is so, and where.
     fn hero(&self, ui: &mut Ui, r: Rect) {
         let e = self.hive.engine();
@@ -313,7 +351,7 @@ impl Home {
             None => e.setup.name.clone(),
         };
         let (title, tone) = match (e.state, suspects) {
-            (State::Off, _) => ("Off".to_string(), None),
+            (State::Off, _) => ("Not watching".to_string(), None),
             (State::Starting, _) => ("Starting".into(), Some(Tone::Info)),
             (State::On, 0) => {
                 let blind = warning.is_some();
@@ -324,7 +362,11 @@ impl Home {
         };
         let (line, ink) = match warning {
             Some(w) if e.state == State::On => (w.title, t.c.warning),
-            _ => (place, t.c.muted),
+            _ if e.state == State::Off => (format!("Poses as {}", e.setup.name), t.c.muted),
+            _ => match e.book.by_interest().first() {
+                Some(p) if suspects > 0 => (p.title(), t.c.muted),
+                _ => (place, t.c.muted),
+            },
         };
         let ring = tone.map_or(t.c.muted, |tone| t.c.tone(tone));
         let c = ui.canvas();
@@ -349,13 +391,6 @@ impl Home {
         t.f.title
             .draw_elided(c, tx, base(r.y, half, t.f.title.cap()), &title, tw, t.c.fg);
         let base = base(r.y + half, half, t.f.small.cap());
-        if e.state == State::Off {
-            let pill = r.y + half + (half - t.m.pill_h) / 2;
-            let x = ui.pills(tx, pill, "Enter") + t.m.gap;
-            let end = t.f.small.draw(ui.canvas(), x, base, "start", t.c.fg);
-            let row = Rect::new(tx, r.y + half, end.max(x) - tx, half);
-            return ui.hit(row, Target::Raw(POWER));
-        }
         t.f.small.draw_elided(c, tx, base, &line, tw, ink);
     }
 }

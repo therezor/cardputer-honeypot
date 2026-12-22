@@ -41,7 +41,7 @@ fn an_intruder_is_logged_noticed_and_kept() {
 
     // The same pages a user would open, each within the design rules.
     lint(&mut r.d, "home");
-    for (keys, page) in [("6", "log"), ("enter", "attacker"), ("enter", "event")] {
+    for (keys, page) in [("5", "log"), ("enter", "attacker"), ("enter", "event")] {
         r.press(keys);
         lint(&mut r.d, page);
     }
@@ -70,7 +70,7 @@ fn a_look_raises_no_alert() {
 fn stop_closes_the_ports() {
     let mut r = rig("stop");
     let port = r.hive.engine().port_of(Kind::Ftp).unwrap();
-    r.press("5");
+    r.press("6");
     assert_eq!(r.hive.engine().state, State::Off);
     r.d.pump(20);
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
@@ -109,7 +109,8 @@ fn enter_starts_it_and_it_starts_so_next_time() {
     let mut r = fresh("first", |_| {});
     r.d.pump(20);
     lint(&mut r.d, "off");
-    assert_eq!(r.hive.engine().state, State::Off);
+    r.press("6");
+    assert_eq!(r.hive.engine().state, State::Off, "Stop is not there yet");
     r.press("enter").pump(50);
     assert_eq!((r.d.depth(), r.hive.engine().state), (1, State::On));
 }
@@ -150,7 +151,7 @@ fn the_day_shows_an_attack() {
     r.say(&mut s, "USER admin\r\n");
     r.say(&mut s, "PASS s3cret\r\n");
     r.pass(6);
-    r.press("6");
+    r.press("5");
     lint(&mut r.d, "log");
     r.press("esc");
     let day = r.hive.engine().book.activity(r.hive.engine().now().wall);
@@ -185,7 +186,7 @@ fn a_silent_scan_alerts_and_trust_silences_it() {
     assert_eq!(r.d.notices().len(), 1);
     assert_eq!(r.d.notices()[0].body, "Scanned 5 ports");
     r.pass(8);
-    r.press("6\nenter");
+    r.press("5\nenter");
     lint(&mut r.d, "scan");
     r.press("7");
     lint(&mut r.d, "info");

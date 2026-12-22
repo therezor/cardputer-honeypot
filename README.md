@@ -61,10 +61,10 @@ scp cardputer-honeypot_*_arm64.deb <user>@<device>:
 ssh -t <user>@<device> sudo apt install ./cardputer-honeypot_*_arm64.deb
 ```
 
-Open Honeypot and press **Enter** to start. It keeps watching behind other
+Open Honeypot and press **Enter** to start, **Stop** to end. It keeps watching behind other
 apps and in the dark. Closing it stops it.
 
-The dashboard counts suspects, logins and scans, with the last 24 hours
+While it watches, a dashboard counts suspects, logins and scans, with the last 24 hours
 below. **Log** lists every device that came by. Open one for its events, and
 an event for its details: the time, the service, the sender's address and
 port, what was typed, the web request with its headers, how long it stayed

@@ -145,7 +145,7 @@ fn ssh_is_left_alone_until_asked_and_always_comes_back() {
     assert_eq!(r.hive.engine().state, State::On);
 
     // Stop gives it back, and so does closing the app.
-    r.press("5").jobs(4000);
+    r.press("6").jobs(4000);
     assert!(dir.join("on").exists());
     r.press("enter").jobs(4000);
     assert!(!dir.join("on").exists());
@@ -195,7 +195,7 @@ fn the_router_gets_the_name_and_loses_it_again() {
 
     // Stop, start, then close: the profile is as it was.
     r.press("esc");
-    r.press("5").jobs(4000);
+    r.press("6").jobs(4000);
     assert_eq!(
         (read(&dir, "name").as_str(), read(&dir, "send").as_str()),
         ("\n", "default\n")
