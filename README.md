@@ -52,8 +52,8 @@ ever fetched. The files and databases inside are made up.
 
 ## Install
 
-Needs Gh0st OS on a CardputerZero. Take the `.deb` from the releases page,
-or build it:
+Runs on a CardputerZero. Gh0st OS is recommended for the best performance.
+Take the `.deb` from the releases page, or build it:
 
 ```sh
 cargo build --release --target aarch64-unknown-linux-musl && ./build-deb.sh
