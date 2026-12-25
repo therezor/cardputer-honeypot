@@ -2,7 +2,7 @@
   "package_name": "cardputer-honeypot",
   "app_name": "Honeypot",
   "bin_name": "cardputer-honeypot",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Catches intruders inside your network.",
   "store": {
     "summary": "Poses as weak devices and catches intruders inside your network.",
