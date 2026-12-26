@@ -26,7 +26,7 @@ pub struct Attacker {
     list: List,
     /// Newest first, as of the person's last event.
     events: RefCell<Vec<Event>>,
-    read_at: Cell<u64>,
+    read_revision: Cell<Option<u32>>,
 }
 
 impl Attacker {
@@ -38,7 +38,7 @@ impl Attacker {
             title: title.unwrap_or_default(),
             list: List::stopping(),
             events: RefCell::default(),
-            read_at: Cell::new(0),
+            read_revision: Cell::new(None),
         }
     }
 
@@ -170,11 +170,13 @@ impl Page for Attacker {
             return ui.message("eye", "Deleted");
         };
         // New events come in at the top, never under the user's hand.
-        if self.read_at.get() == 0 || (p.last != self.read_at.get() && self.list.selected() == 0) {
+        if self.read_revision.get().is_none()
+            || (self.read_revision.get() != Some(p.log_revision) && self.list.selected() == 0)
+        {
             let mut all = engine.book.timeline(&self.key, SHOWN_MAX);
             all.reverse();
             self.events.replace(all);
-            self.read_at.set(p.last);
+            self.read_revision.set(Some(p.log_revision));
         }
         let events = self.events.borrow();
         if events.is_empty() {
@@ -245,5 +247,117 @@ impl Page for Fields {
         ui.header(&head);
         ui.space(t.m.block_gap);
         fields(ui, &self.scroll, &self.all);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::book::{Book, Who, tests::Scratch};
+    use crate::engine::Env;
+    use crate::event::What;
+    use gh0st_app::testing::Driver;
+
+    const AT: u64 = 1_766_400_000;
+
+    fn page(dir: &Scratch) -> (Shared, String) {
+        let hive = Shared::new(Env::default()).unwrap();
+        let mut e = hive.engine_mut();
+        e.book = Book::open(&dir.0);
+        let (key, _) = e
+            .book
+            .meet(
+                &Who {
+                    ip: Some("192.0.2.10".parse().unwrap()),
+                    mac: None,
+                    outside: false,
+                },
+                AT,
+            )
+            .unwrap();
+        drop(e);
+        (hive, key)
+    }
+
+    fn record(hive: &Shared, key: &str, at: u64, what: What) {
+        hive.engine_mut().book.record(
+            key,
+            &Event {
+                at,
+                port: 80,
+                from: String::new(),
+                what,
+            },
+        );
+    }
+
+    #[test]
+    fn same_second_news_appears_at_the_top() {
+        let dir = Scratch::new("same-second-page");
+        let (hive, key) = page(&dir);
+        record(&hive, &key, AT, What::Visit);
+        let mut d = Driver::new(Attacker::new(hive.clone(), key.clone()));
+        d.frame();
+        record(
+            &hive,
+            &key,
+            AT,
+            What::Client {
+                name: "Example".into(),
+            },
+        );
+        assert_eq!(hive.engine().book.get(&key).unwrap().last, AT);
+        assert_eq!(hive.engine().book.timeline(&key, 10).len(), 2);
+        d.frame();
+        d.keys("enter");
+        assert_eq!(d.title(), "Program");
+    }
+
+    #[test]
+    fn news_waits_until_the_reader_returns_to_the_top() {
+        let dir = Scratch::new("reading-page");
+        let (hive, key) = page(&dir);
+        record(&hive, &key, AT, What::Visit);
+        record(
+            &hive,
+            &key,
+            AT,
+            What::Client {
+                name: "Example".into(),
+            },
+        );
+        let mut d = Driver::new(Attacker::new(hive.clone(), key.clone()));
+        d.frame();
+        d.keys("down");
+        d.frame();
+        record(&hive, &key, AT, What::request("GET /".into()));
+        d.frame();
+        d.keys("enter");
+        assert_eq!(d.title(), "Connection");
+        d.keys("esc\nhome");
+        d.frame();
+        d.keys("enter");
+        assert_eq!(d.title(), "Request");
+    }
+
+    #[test]
+    fn news_appears_even_if_wall_clock_moves_back() {
+        let dir = Scratch::new("clock-back-page");
+        let (hive, key) = page(&dir);
+        record(&hive, &key, AT, What::Visit);
+        let mut d = Driver::new(Attacker::new(hive.clone(), key.clone()));
+        d.frame();
+        record(
+            &hive,
+            &key,
+            AT - 1,
+            What::Client {
+                name: "Example".into(),
+            },
+        );
+        assert_eq!(hive.engine().book.get(&key).unwrap().last, AT);
+        d.frame();
+        d.keys("enter");
+        assert_eq!(d.title(), "Program");
     }
 }

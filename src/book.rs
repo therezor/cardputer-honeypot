@@ -63,6 +63,9 @@ pub struct Person {
     pub weight: Weight,
     pub first: u64,
     pub last: u64,
+    /// Last saved event's in-memory revision, independent of the wall clock.
+    #[serde(skip)]
+    pub log_revision: u32,
     /// Decoy ports it opened, in the order it did.
     pub ports: Vec<u16>,
     pub did: Did,
@@ -303,6 +306,7 @@ impl Book {
         if pace.kept < PER_MINUTE || rare {
             pace.kept += 1;
             out.push_str(&line(e));
+            p.log_revision = self.recorded;
         } else {
             pace.skipped += 1;
         }
@@ -510,6 +514,35 @@ pub mod tests {
         assert!(p.suspicious());
         let t = b.timeline(&key, 2);
         assert_eq!(t, [login(101), login(102)]);
+    }
+
+    #[test]
+    fn log_revision_tracks_kept_events_of_one_person() {
+        let dir = Scratch::new("log-revision");
+        let mut b = Book::open(&dir.0);
+        let at = 1_000_000;
+        let (a, _) = b.meet(&who(7), at).unwrap();
+        let (other, _) = b.meet(&who(8), at).unwrap();
+        b.record(&a, &login(at));
+        let first = b.get(&a).unwrap().log_revision;
+        b.record(&other, &login(at));
+        assert_eq!(b.get(&a).unwrap().log_revision, first);
+
+        for _ in 1..PER_MINUTE {
+            b.record(&a, &login(at));
+        }
+        let kept = b.get(&a).unwrap().log_revision;
+        assert_ne!(kept, first);
+        b.record(&a, &login(at));
+        assert_eq!(b.get(&a).unwrap().log_revision, kept);
+        assert_eq!(b.timeline(&a, 500).len(), PER_MINUTE as usize);
+
+        b.flush().unwrap();
+        let mut b = Book::open(&dir.0);
+        assert_eq!(b.get(&a).unwrap().log_revision, 0);
+        b.record(&a, &login(at));
+        assert_ne!(b.get(&a).unwrap().log_revision, 0);
+        assert_eq!(b.timeline(&a, 500).len(), PER_MINUTE as usize + 1);
     }
 
     #[test]
